@@ -169,5 +169,5 @@ your-project/
 </div>
 
 <!-- mohitstack-portfolio -->
-Built by [Mohit Kumar](https://mohitstack.vercel.app). [Project case study](https://mohitstack.vercel.app/work/beforecode).
+Built by [Mohit Kumar](https://mohit.phere.tech). [Project case study](https://mohit.phere.tech/work/beforecode).
 <!-- /mohitstack-portfolio -->
