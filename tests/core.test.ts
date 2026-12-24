@@ -129,6 +129,9 @@ test("huge or hostile lines are read quickly", () => {
   parseOutline(`#${" ".repeat(50_000)}\u2028\n# a${" ".repeat(50_000)}b\n`);
   const text = renderBlock("idea", "line\n".repeat(200_000));
   assert.ok(syncDocument(text, context({ idea: "short" })).content.length < 200);
+  const features = Array.from({ length: 30_000 }, (_, index) => `Feature ${index}`);
+  const table = renderTemplate("{{block:features-table}}", context({ features }));
+  assert.equal(syncDocument(table, context({ features: [...features, "One more"] })).updated.length, 1);
   assert.ok(Date.now() - started < 5_000);
 });
 

@@ -138,18 +138,18 @@ function mergeTable(block: Block, features: string[]): { text?: string; note?: s
     rows.flatMap((cells) => (cells?.[requirement] ? [[featureStamp(cells[requirement].replaceAll("\\|", "|")), cells[requirement]] as const] : []))
   );
 
-  const known = block.stamp.split(",").filter(Boolean);
+  const known = new Set(block.stamp.split(",").filter(Boolean));
   const wanted = new Map(features.map((feature) => [featureStamp(feature), feature]));
-  const fresh = [...wanted].filter(([stamp]) => !known.includes(stamp) && !written.has(stamp)).map(([, feature]) => feature);
-  const gone = known.filter((stamp) => !wanted.has(stamp));
+  const fresh = [...wanted].filter(([stamp]) => !known.has(stamp) && !written.has(stamp)).map(([, feature]) => feature);
+  const gone = [...known].filter((stamp) => !wanted.has(stamp));
   const named = gone.flatMap((stamp) => written.get(stamp) ?? []);
   let note: string | undefined;
   if (named.length) note = `requirements no longer in the context: ${named.join(", ")}`;
   else if (gone.length) note = "a feature was removed from the context, so check that no row still describes it";
 
   // Forget a removed feature once its row is gone, so it gets a new row if it ever comes back.
-  const stamp = [...known.filter((item) => wanted.has(item) || written.has(item)), ...[...wanted.keys()].filter((item) => !known.includes(item))].join(",");
-  if (stamp === known.join(",") && !fresh.length) return note ? { note } : {};
+  const stamp = [...[...known].filter((item) => wanted.has(item) || written.has(item)), ...[...wanted.keys()].filter((item) => !known.has(item))].join(",");
+  if (stamp === [...known].join(",") && !fresh.length) return note ? { note } : {};
 
   // The untouched first row makes room for a real feature. A row with any own text stays.
   const kept = lines.filter((_, index) => {
@@ -161,7 +161,7 @@ function mergeTable(block: Block, features: string[]): { text?: string; note?: s
     if (kept.some((line) => line.trim())) kept.push("");
     kept.push(row(COLUMNS), `|${COLUMNS.map(() => "---").join("|")}|`);
   }
-  const highest = Math.max(0, ...kept.map((line) => Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)));
+  const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), 0);
   const last = kept.findLastIndex((line) => splitRow(line) !== null);
   const added = fresh.map((feature, index) => requirementRow(columns, highest + index + 1, feature));
   const body = [...kept.slice(0, last + 1), ...added, ...kept.slice(last + 1)].join("\n");
