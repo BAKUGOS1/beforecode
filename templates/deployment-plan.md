@@ -2,23 +2,24 @@
 
 ## Environments
 
-- Local
-- Staging
-- Production
+| Environment | Address | Purpose |
+|---|---|---|
+| TBD | TBD | TBD |
 
 ## Release Steps
 
-1. Review scope
-2. Run QA checklist
-3. Deploy
-4. Verify release
+<!-- Exact steps, so someone else could do it -->
+
+1. TBD
 
 ## Rollback Plan
 
-Describe rollback steps.
+<!-- How to return to the last working version, and who decides -->
+
+TBD
 
 ## Post-release Checks
 
-- Main flows work
-- Logs monitored
-- Support path ready
+<!-- What to look at in the first hour -->
+
+- TBD

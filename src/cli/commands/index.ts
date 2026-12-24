@@ -1,0 +1,14 @@
+import type { Command } from "../command.js";
+import { add } from "./add.js";
+import { check } from "./check.js";
+import { doctor } from "./doctor.js";
+import { handoff } from "./handoff.js";
+import { init } from "./init.js";
+import { list } from "./list.js";
+import { pack } from "./pack.js";
+import { score } from "./score.js";
+import { start } from "./start.js";
+import { sync } from "./sync.js";
+
+/** To add a command, write one file in this folder and list it here. The help follows on its own. */
+export const COMMANDS: Command[] = [start, sync, doctor, check, score, handoff, init, add, list, pack];

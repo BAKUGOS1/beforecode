@@ -2,28 +2,36 @@
 
 ## Purpose
 
-Define formal software behavior.
+<!-- What must the software do, in one paragraph? -->
+
+TBD
 
 ## Scope
 
-What system or module is covered?
+<!-- Which system or module does this cover? -->
+
+TBD
 
 ## Functional Requirements
 
 | ID | Requirement | Input | Output |
 |---|---|---|---|
-| SR-001 |  |  |  |
+| SR-001 | TBD | TBD | TBD |
 
 ## Interface Requirements
 
-- UI:
-- API:
-- Integration:
+- UI: TBD
+- API: TBD
+- Integrations: TBD
 
 ## Constraints
+
+<!-- Laws, platforms, budgets or systems you cannot change -->
 
 - TBD
 
 ## Acceptance Criteria
+
+<!-- When is the software accepted? -->
 
 - TBD

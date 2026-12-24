@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { findBlocks, isEdited, renderBlock } from "../src/core/blocks.js";
+import { emptyContext, parseContextDocument, parseIdeaDocument, parseList, renderContextDocument, type ProjectContext } from "../src/core/context.js";
+import { detectType } from "../src/core/detect.js";
+import { closeFence, demoteHeadings, headingKey, parseOutline } from "../src/core/markdown.js";
+import { lintTemplates, parseManifest } from "../src/core/pack.js";
+import { parseQuestions, renderQuestionsDocument, settleQuestions } from "../src/core/questions.js";
+import { renderTemplate, syncDocument } from "../src/core/template.js";
+import { auditDocument, findDocument } from "../src/core/audit.js";
+import { closest } from "../src/core/text.js";
+import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
+import { loadRegistry } from "../src/workspace/packs.js";
+
+const registry = await loadRegistry(PACKAGE_ROOT, []);
+const context = (values: Partial<ProjectContext>): ProjectContext => ({ ...emptyContext(), projectName: "Demo", projectType: "small", ...values });
+
+test("core never touches the file system, so it can also run in a browser", async () => {
+  const folder = join(PACKAGE_ROOT, "src", "core");
+  for (const name of await readdir(folder)) {
+    const source = await readFile(join(folder, name), "utf8");
+    assert.doesNotMatch(source, /from "node:|from "\.\.\/(?:workspace|cli)\//, name);
+  }
+});
+
+test("the type is guessed from whole words only", () => {
+  const cases: [string, string][] = [
+    ["An ideal recipe book", "small"],
+    ["Send email reminders for bills", "small"],
+    ["Leaderboard for quiz games", "small"],
+    ["A fair rent calculator", "small"],
+    ["Track leads and deals for a sales team", "crm"],
+    ["An AI agent that books meetings", "ai-agent"],
+    ["An online store with a cart", "ecommerce"],
+    ["Android and iOS habit tracker", "mobile"],
+    ["E commerce for potters", "ecommerce"]
+  ];
+  for (const [idea, type] of cases) assert.equal(detectType(idea, registry).type, type, idea);
+});
+
+test("headings inside code blocks are not sections", () => {
+  const outline = parseOutline("# T\n\n## A\n\n```sh\n## not a heading\n```\n\n## B\n");
+  assert.deepEqual(outline.sections.map((section) => section.title), ["A", "B"]);
+  assert.equal(headingKey("2. Non-Goals"), headingKey("non goals"));
+});
+
+test("lists keep commas inside bullets and ignore placeholders", () => {
+  assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard"]);
+  assert.deepEqual(parseList("- Book a slot, with OTP\n  and reminder\n* Calendar\n- TBD"), ["Book a slot, with OTP and reminder", "Calendar"]);
+  assert.deepEqual(parseList("1. One\n2) Two\n- [x] Three"), ["One", "Two", "Three"]);
+});
+
+test("the context file survives a round trip, even with difficult text", () => {
+  const original = context({
+    idea: "Line one\n\n### Details\n\n- a | b\n\n```js\n## code\n```\n\nPays $& and {{idea}} <!-- /beforecode:idea --> end",
+    problem: "शादी का हिसाब बिखरा रहता है",
+    users: ["owners, and staff", "customers"],
+    features: ["Login | OTP"],
+    deadline: "March 2027"
+  });
+  assert.deepEqual(parseContextDocument(renderContextDocument(original)), original);
+});
+
+test("an unclosed code fence in the idea cannot swallow the next sections", () => {
+  assert.equal(closeFence("text"), "text");
+  const saved = renderContextDocument(context({ idea: "```js\nrun()", problem: "Real problem" }));
+  assert.equal(parseContextDocument(saved).problem, "Real problem");
+});
+
+test("an idea file fills the fields it names and keeps the rest", () => {
+  const parsed = parseIdeaDocument("# LeadDesk\n\nA CRM.\n\n## Problem\n\nLeads get lost\n\n## Users\n\n- sales\n\n## Pricing\n\nFree\n");
+  assert.equal(parsed.projectName, "LeadDesk");
+  assert.equal(parsed.problem, "Leads get lost");
+  assert.deepEqual(parsed.users, ["sales"]);
+  assert.match(parsed.idea, /A CRM\.\n\n## Pricing\n\nFree/);
+  assert.equal(parseIdeaDocument("# My idea\n\nText").projectName, "");
+  assert.equal(demoteHeadings("# A\n\n## B", 3), "### A\n\n#### B");
+});
+
+test("managed blocks notice edits, ignore line endings and skip broken markers", () => {
+  const text = renderBlock("idea", "one\ntwo");
+  assert.equal(isEdited(findBlocks(text.replaceAll("\n", "\r\n"))[0]!), false);
+  assert.equal(isEdited(findBlocks(text.replace("two", "three"))[0]!), true);
+  assert.equal(findBlocks(`<!-- beforecode:idea 1 -->\nlost end\n\n${renderBlock("problem", "p")}`).length, 1);
+  assert.equal(findBlocks(`\`\`\`\n${text}\n\`\`\``).length, 0);
+});
+
+test("sync updates its own text, keeps edited text and keeps line endings", () => {
+  const before = renderTemplate("## P\n\n{{block:problem}}\n\nMy notes\n\n{{block:idea}}\n", context({ idea: "old idea", problem: "old problem" }));
+  const edited = before.replace("old idea", "my own idea").replaceAll("\n", "\r\n");
+  const result = syncDocument(edited, context({ idea: "new idea", problem: "new problem" }));
+  assert.deepEqual([result.updated, result.kept], [["problem"], ["idea"]]);
+  assert.match(result.content, /new problem/);
+  assert.match(result.content, /my own idea/);
+  assert.match(result.content, /My notes/);
+  assert.doesNotMatch(result.content, /[^\r]\n/);
+});
+
+test("the requirements table gains rows and never loses the person's columns", () => {
+  const first = renderTemplate("{{block:features-table}}", context({ features: ["Login"] }));
+  const filled = first.replace("| Login | Must | TBD |", "| Login with OTP | Must | Code arrives in 10 seconds |");
+  const added = syncDocument(filled, context({ features: ["Login", "Reports"] }));
+  assert.match(added.content, /FR-001 \| Login with OTP \| Must \| Code arrives in 10 seconds/);
+  assert.match(added.content, /FR-002 \| Reports \| Must \| TBD/);
+  assert.doesNotMatch(added.content, /\| Login \|/);
+  assert.equal(syncDocument(added.content, context({ features: ["Login", "Reports"] })).updated.length, 0);
+
+  const removed = syncDocument(added.content, context({ features: ["Login"] }));
+  assert.match(removed.content, /Reports/);
+  assert.match(removed.notes[0]!, /Reports/);
+
+  const blank = renderTemplate("{{block:features-table}}", context({}));
+  const started = syncDocument(blank, context({ features: ["Login"] })).content;
+  assert.match(started, /FR-001 \| Login/);
+  assert.doesNotMatch(started, /FR-\d+ \| TBD/);
+});
+
+test("context text cannot break a table or use a placeholder", () => {
+  const result = renderTemplate("{{projectName}} {{unknown}}\n{{block:features-table}}", context({ projectName: "{{projectType}} $&", features: ["a | b"] }));
+  assert.match(result, /^\{\{projectType\}\} \$& \{\{unknown\}\}/);
+  assert.match(result, /\| a \\\| b \|/);
+});
+
+test("a section only counts when the person wrote something", () => {
+  const template = registry.template("trd");
+  const status = (body: string) => auditDocument(`# T\n\n## Architecture Overview\n\n${body}\n`, template, registry.boilerplate)[0]!.status;
+  assert.equal(status(""), "empty");
+  assert.equal(status("TBD"), "empty");
+  assert.equal(status("<!-- a long comment with many words in it -->"), "empty");
+  assert.equal(status("TBD — choose the simplest architecture that supports the confirmed scope."), "empty", "v0.2 template text");
+  assert.equal(status("| A | B |\n|---|---|\n|  |  |"), "empty");
+  assert.equal(status("One server"), "partial");
+  assert.equal(status("One server and one database. Cache: TBD"), "partial");
+  assert.equal(status("One server and one database."), "done");
+  assert.equal(status("एक सर्वर और एक डेटाबेस"), "done");
+  assert.equal(status("N/A"), "done");
+  assert.equal(status("A TODO app for small teams"), "done");
+});
+
+test("every built-in template starts at zero and is valid", () => {
+  for (const pack of registry.packs) assert.deepEqual(lintTemplates(pack), []);
+  for (const template of registry.templates.values()) {
+    const rendered = renderTemplate(template.content, context({}));
+    assert.doesNotMatch(rendered, /\{\{/, template.name);
+    for (const section of auditDocument(rendered, template)) {
+      assert.equal(section.status, "empty", `${template.name}: ${section.title}`);
+    }
+  }
+});
+
+test("documents are found by exact name, number or alias", () => {
+  const prd = registry.template("prd");
+  assert.equal(findDocument(prd, ["not-prd.md", "05-prd.md"]), "05-prd.md");
+  assert.equal(findDocument(prd, ["not-prd.md"]), null);
+  assert.equal(findDocument(registry.template("database-schema"), ["05-erd.md"]), "05-erd.md");
+});
+
+test("questions are answered by a tick, by an answer or by the context", () => {
+  const document = renderQuestionsDocument(context({ idea: "x" }));
+  assert.equal(parseQuestions(document).some((question) => question.id === "idea"), false);
+  const settled = settleQuestions(document, context({ idea: "x", problem: "p" }));
+  assert.equal(settled.settled.length, 1);
+  assert.match(settled.content, /- \[x\] What user or business problem.*\n {2}- Answer: see 00-project-context\.md/);
+  assert.equal(parseQuestions("- [ ] A?\n  - Answer: yes\n- [ ] B?\n  - Answer: TBD\n- [x] C?\n- Old style?").filter((item) => !item.answered).length, 2);
+});
+
+test("a wrong pack file gets one clear list of mistakes", () => {
+  assert.throws(() => parseManifest({ schema: 1, name: "x", templates: { a: { file: "../a.md" }, "Bad Name": {} }, types: { t: {} } }, "pack.json"), (error: Error) => {
+    assert.match(error.message, /plain \.md file name/);
+    assert.match(error.message, /Bad Name/);
+    assert.match(error.message, /at least one template/);
+    return true;
+  });
+  assert.throws(() => parseManifest({ schema: 2 }, "pack.json"), /cannot read/);
+  assert.throws(() => parseManifest([], "pack.json"), /JSON object/);
+});
+
+test("typing mistakes get a suggestion, unrelated words do not", () => {
+  assert.equal(closest("strat", ["start", "score"]), "start");
+  assert.equal(closest("sass", ["saas", "crm"]), "saas");
+  assert.equal(closest("zebra", ["start", "score"]), undefined);
+});

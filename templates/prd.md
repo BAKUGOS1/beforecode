@@ -1,36 +1,36 @@
 # Product Requirements Document
 
-## Source Context
-
-{{sourceContext}}
-
 ## Overview
 
-{{idea}}
+{{block:idea}}
 
 ## Problem
 
-{{problem}}
+{{block:problem}}
 
 ## Goals
 
-- TBD — confirm goals from the source context.
+<!-- What should be true for users once v1 is live? -->
+
+- TBD
 
 ## Non-goals
 
-{{outOfScope}}
+{{block:out-of-scope}}
 
 ## Users and Personas
 
-{{targetUsers}}
+{{block:users}}
 
 ## Functional Requirements
 
-| ID | Requirement | Priority | Acceptance Criteria |
-|---|---|---|---|
-| FR-001 | TBD — derive only from confirmed MVP features: {{mvpFeatures}} | Must | TBD |
+<!-- New features from the project context are added as rows. The other columns are yours. Acceptance criteria say how to check that it works. -->
+
+{{block:features-table}}
 
 ## Non-functional Requirements
+
+<!-- Speed, security, availability, languages, accessibility -->
 
 | ID | Requirement | Target |
 |---|---|---|
@@ -38,8 +38,12 @@
 
 ## Edge Cases
 
-- TBD — answer open questions before implementation.
+<!-- What happens with empty data, double clicks, lost connections or missing permissions? -->
+
+- TBD
 
 ## Success Metrics
 
-- TBD — define measurable v1 success criteria.
+<!-- Which numbers prove that v1 worked? -->
+
+- TBD

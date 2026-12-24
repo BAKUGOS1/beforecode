@@ -1,0 +1,27 @@
+import { plural } from "../../core/text.js";
+import { flag, type Command } from "../command.js";
+import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
+
+export const sync: Command = {
+  name: "sync",
+  summary: "Carry changes of the project context into the other documents",
+  usage: "beforecode sync [--dry-run]",
+  maxPositionals: 0,
+  options: { docs: OPTIONS.docs, "dry-run": OPTIONS["dry-run"] },
+  examples: ["beforecode sync", "beforecode sync --dry-run"],
+  async run(input) {
+    const project = await openProject(input);
+    const result = await project.sync({ dryRun: flag(input.values, "dry-run") });
+    const { report } = result;
+    const lines = result.changes.length ? writeReport(result) : ["Everything is already up to date."];
+    if (report.settled.length) lines.push(`Ticked ${plural(report.settled.length, "question")} that the context now answers`);
+    if (report.kept.length) {
+      lines.push("", "Left alone because you edited them:");
+      lines.push(...report.kept.map(({ file, blocks }) => `- ${file}: ${blocks.join(", ")}`));
+      lines.push("To take the context value again, delete the text between the two markers and run sync.");
+    }
+    if (report.notes.length) lines.push("", "Please review:", ...report.notes.map((note) => `- ${note.file}: ${note.text}`));
+    if (report.missing.length) lines.push("", `Missing documents: ${report.missing.join(", ")}. Run beforecode init to add them.`);
+    return { text: lines, data: { ...writeData(result), ...report } };
+  }
+};

@@ -1,0 +1,173 @@
+import type { Registry, TemplateSpec } from "./pack.js";
+import { headingKey, isDividerRow, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
+import { parseQuestions, type Question } from "./questions.js";
+import { squash, words } from "./text.js";
+
+export const READY_SCORE = 90;
+
+/**
+ * - `done`: the person wrote something and left no placeholder.
+ * - `partial`: there is real text, but also a placeholder, or only a word or two.
+ * - `empty`: nothing beyond the template.
+ * - `missing`: a required section is not in the file.
+ */
+export type SectionStatus = "done" | "partial" | "empty" | "missing";
+
+export interface SectionAudit {
+  title: string;
+  status: SectionStatus;
+}
+
+export interface DocumentAudit {
+  template: string;
+  title: string;
+  category: string;
+  file: string | null;
+  required: boolean;
+  score: number;
+  sections: SectionAudit[];
+}
+
+export interface ProjectAudit {
+  type: string;
+  label: string;
+  score: number;
+  ready: boolean;
+  documents: DocumentAudit[];
+  missing: string[];
+  categories: Record<string, number>;
+  questions: Question[];
+  openQuestions: number;
+}
+
+const POINTS: Record<SectionStatus, number> = { done: 1, partial: 0.5, empty: 0, missing: 0 };
+const IGNORED_SECTIONS = new Set(["source context"]);
+
+/** Finds the file for a template: "prd.md", "05-prd.md", or one of its aliases. */
+export function findDocument(template: TemplateSpec, files: Iterable<string>): string | null {
+  const names = [...files].sort();
+  for (const wanted of [template.file, ...template.aliases]) {
+    const match = names.find((name) => name.toLowerCase().replace(/^\d+[-_]/, "") === wanted.toLowerCase());
+    if (match) return match;
+  }
+  return null;
+}
+
+export function auditDocument(content: string, template: TemplateSpec, boilerplate: string[] = []): SectionAudit[] {
+  const known = new Set([...template.content.split(/\r?\n/), ...boilerplate].map(squash).filter(Boolean));
+  const sections = parseOutline(content).sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
+  const present = new Set(sections.map((section) => headingKey(section.title)));
+  const audits: SectionAudit[] = sections.map((section) => ({ title: section.title, status: auditSection(section, known) }));
+  for (const group of template.required) {
+    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing" });
+  }
+  return audits;
+}
+
+function auditSection(section: Section, known: Set<string>): SectionStatus {
+  const lines = stripComments(section.lines);
+  const own: string[] = [];
+  let placeholder = false;
+  lines.forEach((line, index) => {
+    const text = squash(line.text);
+    if (!text || isStructure(line, lines[index + 1])) return;
+    if (!line.code && hasPlaceholder(text)) placeholder = true;
+    if (!known.has(text)) own.push(line.code ? text : withoutPlaceholders(text));
+  });
+
+  const text = own.join(" ");
+  if (/^\W*(?:n\/a|not applicable|not needed|none)\b/i.test(text)) return "done";
+  const count = words(text).length;
+  const letters = words(text).join("").length;
+  if (letters < 2) return "empty";
+  if (placeholder || (count < 3 && letters < 12)) return "partial";
+  return "done";
+}
+
+function isStructure(line: Line, next: Line | undefined): boolean {
+  if (line.code) return /^\s*(?:`{3,}|~{3,})/.test(line.text);
+  if (/^ {0,3}#{1,6}(?:\s|$)/.test(line.text) || isDividerRow(line.text)) return true;
+  return splitRow(line.text) !== null && next !== undefined && isDividerRow(next.text);
+}
+
+// "TODO" only counts as a placeholder where a value should be, so "a TODO app" is real text.
+const PLACEHOLDER = /\b(?:TBD|tbd|FIXME)\b|\bTODO\b(?=\s*(?::|$|\|))/;
+
+function hasPlaceholder(text: string): boolean {
+  return PLACEHOLDER.test(maskCode(text));
+}
+
+function withoutPlaceholders(text: string): string {
+  // Row numbers and the default priority come from the template, not from the person.
+  return text
+    .replace(new RegExp(PLACEHOLDER, "g"), " ")
+    .replace(/\b(?:FR|NFR|BR|SR|TC|BP)-\d+\b/g, " ")
+    .replace(/\|\s*Must\s*(?=\|)/g, "|");
+}
+
+function maskCode(text: string): string {
+  return text.replace(/`[^`]*`/g, " ");
+}
+
+function average(values: number[]): number {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+}
+
+/** Rounds down, so 100% always means that nothing is left. */
+function percent(value: number): number {
+  return Math.floor(value * 100 + 1e-9);
+}
+
+export interface AuditInput {
+  registry: Registry;
+  type: string;
+  /** Documentation files: name to content. */
+  files: Map<string, string>;
+  questionsFile: string;
+}
+
+/** The only place where readiness is decided. check, score, doctor and handoff all use it. */
+export function auditProject({ registry, type, files, questionsFile }: AuditInput): ProjectAudit {
+  const spec = registry.type(type);
+  const raw = new Map<DocumentAudit, number>();
+  for (const template of registry.templates.values()) {
+    const required = spec.documents.includes(template.name);
+    const file = findDocument(template, files.keys());
+    if (!file && !required) continue;
+    const sections = file ? auditDocument(files.get(file) ?? "", template, registry.boilerplate) : [];
+    const value = average(sections.map((section) => POINTS[section.status]));
+    raw.set({
+      template: template.name,
+      title: template.title,
+      category: template.category,
+      file,
+      required,
+      score: percent(value),
+      sections
+    }, value);
+  }
+
+  const order = (doc: DocumentAudit) => (doc.required ? spec.documents.indexOf(doc.template) : spec.documents.length);
+  const documents = [...raw.keys()].sort((a, b) => order(a) - order(b));
+  const required = documents.filter((doc) => doc.required);
+  const categories: Record<string, number> = {};
+  for (const category of new Set(required.map((doc) => doc.category))) {
+    categories[category] = percent(average(required.filter((doc) => doc.category === category).map((doc) => raw.get(doc)!)));
+  }
+  const score = percent(average(required.map((doc) => raw.get(doc)!)));
+  const missing = required.filter((doc) => !doc.file).map((doc) => doc.template);
+  const questions = parseQuestions(files.get(questionsFile) ?? "");
+  const openQuestions = questions.filter((question) => !question.answered).length;
+
+  return {
+    type,
+    label: spec.label,
+    score,
+    ready: score >= READY_SCORE && !missing.length && !openQuestions,
+    documents,
+    missing,
+    categories,
+    questions,
+    openQuestions
+  };
+}

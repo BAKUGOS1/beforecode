@@ -2,36 +2,36 @@
 
 ## Overview
 
-Define API behavior and contracts.
+<!-- What the API offers and who calls it -->
+
+TBD
 
 ## Authentication
 
-Describe auth method.
+<!-- How a caller proves who they are -->
 
-## Endpoint Format
+TBD
 
-```text
-METHOD /api/resource
-```
+## Endpoints
 
-## Request
+| Method | Path | Purpose | Who may call it |
+|---|---|---|---|
+| TBD | TBD | TBD | TBD |
 
-```json
-{}
-```
+## Example Request and Response
 
-## Response
+<!-- One real example with realistic data -->
 
-```json
-{}
-```
+TBD
 
 ## Errors
 
-| Code | Meaning |
-|---|---|
-| 400 | Invalid request |
+| Code | Meaning | What the caller should do |
+|---|---|---|
+| TBD | TBD | TBD |
 
 ## Pagination and Filtering
 
-Describe query behavior.
+<!-- How long lists are returned -->
+
+TBD

@@ -2,16 +2,20 @@
 
 ## Release Goal
 
-Define the first useful version.
+<!-- What can people do with this release that they could not do before? -->
+
+TBD
 
 ## Included
 
-- TBD
+{{block:features}}
 
 ## Not Included
 
-- TBD
+{{block:out-of-scope}}
 
 ## Release Criteria
+
+<!-- What must be true before this goes live? -->
 
 - TBD
