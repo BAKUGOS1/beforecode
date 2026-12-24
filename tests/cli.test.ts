@@ -320,6 +320,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.edit("docs/00-project-context.md", "\nSaaS\n", "\nweb thing\n");
       assert.match(await box.ok("doctor"), /Fix the Project Type/);
       assert.doesNotMatch(await box.ok("doctor"), /Run beforecode sync/);
+      assert.ok((await box.json("check")).contextGaps.includes("Project Type"));
     }));
 
   test("init and add never replace a document without --force", () =>
@@ -368,7 +369,9 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok(...EXAMPLE);
       await box.write("docs/05-prd.md", "# PRD\n\n## Goals\n\nMine\n");
       const output = await box.ok("sync");
-      assert.match(output, /cannot update these documents[\s\S]*docs\/05-prd\.md/);
+      assert.match(output, /cannot update these parts[\s\S]*docs\/05-prd\.md/);
+      await box.edit("docs/03-project-brief.md", /<!-- \/?beforecode:problem.*-->\n/, "");
+      assert.match(await box.ok("doctor"), /Without markers[\s\S]*docs\/03-project-brief\.md: problem/);
       assert.doesNotMatch(output, /already up to date/);
     }));
 
@@ -430,6 +433,8 @@ describe("command line", { concurrency: 8 }, () => {
       await box.edit("docs/00-Project-Context.md", "## Problem\n\nTBD", "## Problem\n\nLost work");
       await box.ok("sync");
       assert.match(await box.read("docs/01-Open-Questions.md"), /\[x\]/);
+      await box.ok("handoff");
+      assert.match(await box.read("AGENTS.md"), /docs\/00-Project-Context\.md/);
     }));
 
   test("packs from a network path are refused", () =>
@@ -481,5 +486,46 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok("handoff");
       const doctor = await box.json("doctor");
       assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["Nothing. The plan is ready to build."]]);
+    }));
+
+  test("ready needs every document and at least 90 percent, and the handoff shows the same number", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE, "--problem", "Clients lose track", "--users", "owners");
+      await box.finish();
+      await rm(join(box.cwd, "docs", "13-deployment-plan.md"));
+      const missing = await box.json("check");
+      assert.deepEqual([missing.score, missing.ready], [90, false]);
+      await box.ok("init");
+      await box.write("docs/12-implementation-plan.md", "");
+      const low = await box.json("check");
+      assert.ok(low.score >= 50 && low.score < 90 && !low.openQuestions && !low.missing.length && !low.contextGaps.length);
+      assert.equal(low.ready, false);
+      await box.ok("handoff");
+      assert.match(await box.read("docs/ai-handoff.md"), new RegExp(`\\*\\*Plan complete:\\*\\* ${low.score}%`));
+    }));
+
+  test("doctor always names a step while something is unfinished", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Split bills with friends", "--problem", "People forget", "--users", "friends", "--features", "login");
+      await box.ok("handoff");
+      for (const name of (await box.list("docs")).slice(1, 6)) {
+        const text = await box.read(`docs/${name}`);
+        const ticked = text.replaceAll("[ ]", "[x]").replace(/(?<!beforecode:out-of-scope .*\n- )TBD/g, "decided and written down");
+        await box.write(`docs/${name}`, ticked);
+      }
+      await box.ok("sync");
+      const { nextSteps } = await box.json("doctor");
+      assert.match(nextSteps.join("\n"), /still TBD in docs\/00-project-context\.md.*Out of Scope/);
+    }));
+
+  test("handoff and init refuse a context that is not UTF-8", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Café app");
+      await box.ok("handoff");
+      const agents = await box.read("AGENTS.md");
+      await writeFile(join(box.cwd, "docs", "00-project-context.md"), Buffer.from(await box.read("docs/00-project-context.md"), "latin1"));
+      await rm(join(box.cwd, "docs", "04-prd.md"));
+      for (const command of ["handoff", "init", "sync"]) assert.match((await box.run(command)).err, /not saved as UTF-8/, command);
+      assert.equal(await box.read("AGENTS.md"), agents);
     }));
 });

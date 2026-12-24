@@ -57,6 +57,10 @@ test("lists keep commas inside bullets and ignore placeholders", () => {
   assert.deepEqual(read("| ID | Feature |\n|---|---|\n| 1 | Login |\n| 2 | Reports |").features, ["Login", "Reports"]);
   assert.deepEqual(read("Next.js, Postgres").features, ["Next.js", "Postgres"]);
   assert.deepEqual(read("Staff log in, see today's jobs, and close them. Owners get a report.").features.length, 1);
+  assert.deepEqual(read("- Backend\n\t- Node\n\t- Postgres").features, ["Backend: Node; Postgres"]);
+  assert.deepEqual(read("- login\n### Reports\n- monthly PDF").features, ["login", "monthly PDF"]);
+  const wide = read("| Priority | Feature | Why |\n|---|---|---|\n| P0 | Login | One shared phone |");
+  assert.deepEqual([wide.features, /One shared phone/.test(wide.idea)], [["Login"], true]);
   const lead = read("For the first version we need:\n\n- Login");
   assert.deepEqual([lead.features, /we need:/.test(lead.idea)], [["Login"], true]);
   const headings = read("### Login\n\nWith a phone code.\n\n### Reports");
@@ -105,14 +109,14 @@ test("comments are ignored, but not when they are inside inline code", () => {
 });
 
 test("undecided is recognised in every usual spelling", () => {
-  for (const text of ["TBD", "tbd.", "To be decided", "to be determined later", "- To be confirmed", "Cache: to be decided", "TODO: write", "TODO write this later", "| TODO |", "x TBD y"]) {
+  for (const text of ["TBD", "tbd.", "To be decided", "to be determined later", "- To be confirmed", "Cache: to be decided", "TODO: write", "TODO write this later", "| TODO |", "x TBD y", "**To be decided**", "- **Login:** to be decided", "- [ ] to be decided", "- Login: TODO decide provider", "| Frontend | TODO ask Ravi | |", "- Limit: ???"]) {
     assert.equal(hasPlaceholder(text), true, text);
   }
-  for (const text of ["A TODO app", "- TODO list with reminders", "An email to be confirmed by the user", "`TBD` is allowed"]) {
+  for (const text of ["A TODO app", "- TODO list with reminders", "An email to be confirmed by the user", "`TBD` is allowed", "| Pending | To be confirmed by the host in 24 hours |", "- Empty cart: To be confirmed by the host"]) {
     assert.equal(hasPlaceholder(text), false, text);
   }
   assert.deepEqual(["TBD", "", "???"].map(isUnknown), [true, true, true]);
-  assert.deepEqual(["TBD (ask Ravi)", "To be decided by Ravi", "Todo app for students", "Yes"].map(isDecided), [false, false, true, true]);
+  assert.deepEqual(["TBD (ask Ravi)", "To be decided by Ravi", "TODO", "TODO ask Ravi", "**TBD**", "Todo app for students", "Yes"].map(isDecided), [false, false, false, false, false, true, true]);
 });
 
 test("huge or hostile lines are read quickly", () => {
@@ -169,6 +173,8 @@ test("a requirements row with any own text is never removed", () => {
   assert.match(owner, /\| FR-002 \| TBD \| Reports \| Must \| TBD \|/);
   const notes = sync(table("| ID | Requirement | Priority | Acceptance Criteria |", "| FR-001 | TBD | Must | TBD | Ask Ravi about limits |"));
   assert.match(notes, /Ask Ravi about limits/);
+  const renamed = sync(table("| Requirement ID | Requirement | Priority | Acceptance Criteria |", "| FR-001 | Login | Must | Works |"));
+  assert.match(renamed, /\| FR-002 \| Reports \| Must \| TBD \|/);
   const typed = sync(table("| ID | Requirement | Priority | Acceptance Criteria |", "| FR-001 | reports | Must | Monthly |"));
   assert.doesNotMatch(typed, /FR-002/);
 });
@@ -215,6 +221,8 @@ test("deleting TBD is not the same as writing something", () => {
   const trd = registry.template("trd");
   const cleared = renderTemplate(trd.content, context({})).replaceAll("TBD", "").replaceAll("|  |", "||");
   for (const section of auditDocument(cleared, trd, registry.boilerplate)) assert.equal(section.status, "empty", section.title);
+  const half = cleared.replace(/\| Frontend.*/, "| Frontend | React | The team knows it |");
+  assert.equal(auditDocument(half, trd).find((section) => section.title === "Tech Stack")!.status, "partial");
 });
 
 test("short normal answers count, but the sample text of v0.2 does not", () => {
@@ -223,6 +231,7 @@ test("short normal answers count, but the sample text of v0.2 does not", () => {
   const current = renderTemplate(template.content, context({})).replace("- TBD", roles);
   const old = `# Permission Matrix\n\n## Roles\n\n${roles}\n\n## Approval Rules\n\nList actions that require approval.\n`;
   assert.equal(auditDocument(current, template, registry.boilerplate)[0]!.status, "done");
+  assert.equal(auditDocument(current.replace(/<!--.*-->\n/g, ""), template, registry.boilerplate)[0]!.status, "done");
   assert.deepEqual(auditDocument(old, template, registry.boilerplate).map((section) => section.status), ["empty", "empty", "missing"]);
   assert.equal(auditDocument(old.replace("- Guest", "- Accountant"), template, registry.boilerplate)[0]!.status, "done");
 });
@@ -257,6 +266,12 @@ test("questions are answered by a tick, by an answer or by the context", () => {
   assert.equal(answered("- Answer: By phone").answer, "By phone");
   assert.equal(answered("  - Answer:\n    - Phone\n    - Email").answer, "Phone Email");
   assert.equal(answered("\nUnrelated text").answered, false);
+  assert.equal(answered("  - Answer: TBD\n  - Note: ask Ravi on Monday").answered, false);
+  assert.equal(answered("  Ask Priya\n  - Answer: TBD\n    - call on Friday").answered, false);
+  assert.equal(answered("  <!-- a hidden note -->").answered, false);
+  assert.equal(answered("  - Answer: see the login flow in 06-ux-flows.md").answer, "see the login flow in 06-ux-flows.md");
+  const ticked = settleQuestions(document, context({ idea: "x", tech: ["Node"] })).content;
+  assert.deepEqual(settleQuestions(ticked, context({ idea: "x" })), { content: document, settled: [], reopened: ["Which frontend, backend, database and login system should be used?"] });
   const old = settleQuestions("- Which features are mandatory for MVP launch?\n", context({ features: ["Login"] }));
   assert.equal(old.content, "- [x] Which features are mandatory for MVP launch?\n");
   assert.equal(settleQuestions(document, context({ idea: "x", problem: "TBD, ask Raj" })).settled.length, 0);

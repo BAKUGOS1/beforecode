@@ -15,7 +15,7 @@ import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff } from "../core/handoff.js";
 import type { Registry } from "../core/pack.js";
 import { QUESTIONS_FILE, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
-import { hasBlocks, renderTemplate, syncDocument, withEol } from "../core/template.js";
+import { missingBlocks, renderTemplate, syncDocument, withEol } from "../core/template.js";
 import { closeFence } from "../core/markdown.js";
 import { detectEol } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -133,7 +133,7 @@ export class Project {
   }
 
   private auditFiles(type: string, files: Map<string, string>, context: ProjectContext): ProjectAudit {
-    return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null });
+    return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null, extraGaps: this.unknownType ? ["Project Type"] : [] });
   }
 
   /** Captures the context first, then writes every document the project type needs. */
@@ -161,6 +161,7 @@ export class Project {
 
   /** Adds the documents that are missing for a project type. */
   async init({ force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
+    this.assertReadable();
     const context = this.context();
     if (this.hasContext) {
       for (const [flag, wanted, saved] of [["--type", this.requestedType, context.projectType], ["--name", this.requestedName, context.projectName]]) {
@@ -183,6 +184,7 @@ export class Project {
   }
 
   async add(templateName: string, { force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
+    this.assertReadable();
     const template = this.registry.template(templateName);
     const plan = new Plan(this);
     plan.write(findDocument(template, this.files.keys()) ?? template.file, renderTemplate(template.content, this.namedContext()), force);
@@ -194,18 +196,19 @@ export class Project {
     if (!this.hasContext) {
       throw new BeforeCodeError("NO_CONTEXT", `There is no ${this.path(CONTEXT_FILE)} to sync from.`, "Run beforecode start first.");
     }
-    assertReadable(this.files.get(CONTEXT_FILE)!, this.path(CONTEXT_FILE));
+    this.assertReadable();
     const context = this.namedContext();
     const type = this.registry.type(context.projectType);
     const plan = new Plan(this);
-    const report: SyncReport = { updated: [], kept: [], notes: [], settled: [], missing: [], unmanaged: [] };
+    const report: SyncReport = { updated: [], kept: [], notes: [], settled: [], reopened: [], missing: [], unmanaged: [] };
 
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
         const settled = settleQuestions(content, context);
         report.settled = settled.settled;
-        if (settled.settled.length) plan.update(name, withEol(settled.content, detectEol(content)));
+        report.reopened = settled.reopened;
+        if (settled.settled.length || settled.reopened.length) plan.update(name, withEol(settled.content, detectEol(content)));
         continue;
       }
       const result = syncDocument(content, context);
@@ -220,9 +223,8 @@ export class Project {
     const audit = this.auditFiles(type.name, plan.files, context);
     report.missing = audit.missing;
     for (const doc of audit.documents) {
-      if (doc.file && hasBlocks(this.registry.template(doc.template).content) && !findBlocks(plan.files.get(doc.file)!).length) {
-        report.unmanaged.push(this.path(doc.file));
-      }
+      const blocks = doc.file ? missingBlocks(this.registry.template(doc.template).content, plan.files.get(doc.file)!) : [];
+      if (blocks.length) report.unmanaged.push({ file: this.path(doc.file!), blocks });
     }
     for (const target of await this.handoffTargets(context, audit)) {
       if (target.current === null) continue;
@@ -242,6 +244,7 @@ export class Project {
 
   /** Writes AGENTS.md and ai-handoff.md with the real facts of this project. */
   async handoff({ force, dryRun, merge }: WriteOptions & { merge?: boolean | undefined } = {}): Promise<WriteResult & { edited: string[] }> {
+    this.assertReadable();
     const plan = new Plan(this);
     const edited: string[] = [];
     for (const target of await this.handoffTargets(this.namedContext(), this.audit())) {
@@ -273,6 +276,11 @@ export class Project {
     return { agents: agents!, handoff: handoff! };
   }
 
+  /** The context and the answers are copied into other files, so damaged text must stop here. */
+  private assertReadable(): void {
+    for (const name of [CONTEXT_FILE, QUESTIONS_FILE]) assertReadable(this.files.get(name) ?? "", this.path(name));
+  }
+
   private namedContext(): ProjectContext {
     const context = this.context();
     context.projectType ||= this.type;
@@ -285,8 +293,8 @@ export class Project {
       audit,
       docsPath: this.docsPath,
       hasContext: this.hasContext,
-      contextFile: CONTEXT_FILE,
-      questionsFile: QUESTIONS_FILE,
+      contextFile: this.realNames.get(CONTEXT_FILE) ?? CONTEXT_FILE,
+      questionsFile: this.realNames.get(QUESTIONS_FILE) ?? QUESTIONS_FILE,
       hasQuestions: this.files.has(QUESTIONS_FILE)
     };
     return [
@@ -329,9 +337,11 @@ export interface SyncReport {
   kept: { file: string; blocks: string[] }[];
   notes: { file: string; text: string }[];
   settled: string[];
+  /** Questions that are open again, because their answer was removed from the context. */
+  reopened: string[];
   missing: string[];
-  /** Documents without markers, such as those from v0.2. Sync cannot update them. */
-  unmanaged: string[];
+  /** Parts without markers, such as whole documents from v0.2. Sync cannot update them. */
+  unmanaged: { file: string; blocks: string[] }[];
 }
 
 /** Collects changes in memory. Nothing touches the disk before save(). */

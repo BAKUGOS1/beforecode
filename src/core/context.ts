@@ -119,9 +119,12 @@ export function parseListSection(lines: Line[]): { items: string[]; rest: string
     let base = 0;
     let previousBlank = true;
     for (const { text: line } of text) {
-      const bullet = BULLET.exec(line);
+      const bullet = BULLET.exec(line.replaceAll("\t", "    "));
       const last = items.at(-1);
-      if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
+      // A heading or a line of dashes ends the list item above it, also without a blank line.
+      const isBreak = parseHeading({ text: line, code: false }) !== null || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line);
+      if (isBreak) rest.push(line);
+      else if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
       else if (bullet) {
         base = bullet[1]!.length;
         items.push({ text: bullet[2]!, children: [] });
@@ -129,27 +132,34 @@ export function parseListSection(lines: Line[]): { items: string[]; rest: string
         if (last.children.length) last.children.push(`${last.children.pop()} ${line.trim()}`);
         else last.text += ` ${line.trim()}`;
       } else if (line.trim()) rest.push(line);
-      previousBlank = !line.trim();
+      previousBlank = isBreak || !line.trim();
     }
     return result(items.map((item) => (item.children.length ? `${item.text.replace(/:\s*$/, "")}: ${item.children.join("; ")}` : item.text)));
   }
 
   const divider = text.findIndex((line) => isDividerRow(line.text));
   if (divider > 0) {
-    const column = /^(?:id|no\.?|nr\.?|#)?$/i.test(splitRow(text[divider - 1]!.text)?.[0] ?? "") ? 1 : 0;
+    const columns = splitRow(text[divider - 1]!.text) ?? [];
     const rows = text.slice(divider + 1).map((line) => splitRow(line.text));
-    rest.push(...text.filter((line) => splitRow(line.text) === null).map((line) => line.text));
-    return result(rows.map((row) => row?.[column] ?? ""));
+    // Only one column fits into a list, so a bigger table is also kept as it is.
+    for (const line of text) if (columns.length > 1 || splitRow(line.text) === null) rest.push(line.text);
+    return result(rows.map((row) => row?.[listColumn(columns)] ?? ""));
   }
 
   const headings = text.map(parseHeading).filter((heading) => heading !== null);
   if (headings.length) {
-    rest.push(...text.map((line) => line.text));
+    for (const line of text) rest.push(line.text);
     return result(headings.map((heading) => heading.title));
   }
 
   const paragraphs = text.map((line) => line.text).join("\n").split(/\n\s*\n/);
   return result(paragraphs.flatMap((paragraph) => (/[.!?](?:\s|$)/.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
+}
+
+function listColumn(columns: string[]): number {
+  const named = columns.findIndex((column) => /^(?:features?|requirements?|users?|roles?|personas?|names?|items?|tools?|technology|choice)$/i.test(column));
+  if (named !== -1) return named;
+  return Math.max(0, columns.findIndex((column) => !/^(?:id|no\.?|nr\.?|#|priority|status|phase|layer|)$/i.test(column)));
 }
 
 function findField(title: string, useAliases: boolean): Field | undefined {

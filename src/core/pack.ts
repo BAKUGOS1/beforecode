@@ -33,8 +33,8 @@ export interface Pack {
   types: TypeSpec[];
   /**
    * Text of older templates that must not count as the person's own words. A single line is
-   * always ignored. A list is ignored only when a section contains exactly those lines and the
-   * document has no HTML comments, which is how documents from old templates are recognised.
+   * always ignored. A list is ignored only when a section contains exactly those lines in a
+   * document that was made from an old template.
    */
   boilerplate: (string | string[])[];
 }
@@ -185,10 +185,11 @@ export class Registry {
     }
   }
 
-  /** Accepts the name or the label, in any case: "saas", "SaaS" or "SaaS product". */
+  /** Accepts the name or the label in any spelling: "ecommerce", "E-commerce" or "SaaS product". */
   findType(name: string): TypeSpec | undefined {
-    const wanted = name.trim().toLowerCase();
-    return this.types.get(wanted) ?? [...this.types.values()].find((type) => type.label.toLowerCase() === wanted);
+    const key = (text: string) => text.toLowerCase().replace(/[\s-]+/g, "");
+    const types = [...this.types.values()];
+    return this.types.get(name) ?? types.find((type) => key(type.name) === key(name)) ?? types.find((type) => key(type.label) === key(name));
   }
 
   type(name: string): TypeSpec {

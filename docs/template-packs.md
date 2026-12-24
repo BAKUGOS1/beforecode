@@ -46,7 +46,7 @@ The pack is saved in `.beforecoderc.json`, so later commands use it too.
 | `required` | Headings the document must have. A list inside the list means any one of them is enough |
 | `documents` | Templates in reading order, from this pack or from BeforeCode |
 | `keywords` | Whole words in the idea that suggest this type |
-| `boilerplate` | Optional. Text from older versions of your templates that must not count as real content. A line is always ignored. A list of lines is ignored only when a section holds exactly those lines and the document has no HTML comments |
+| `boilerplate` | Optional. Text from older versions of your templates that must not count as real content. A line is always ignored. A list of lines is ignored only when a section holds exactly those lines in a document that was made from an old template |
 
 A template or type with an existing name replaces the original one.
 

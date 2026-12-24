@@ -83,8 +83,8 @@ export function linesToText(lines: Line[]): string {
 /** Pushes headings below `minLevel`, so pasted text cannot break the document around it. */
 export function demoteHeadings(markdown: string, minLevel: number): string {
   const lines = scanLines(markdown);
-  const levels = lines.map(parseHeading).filter((heading) => heading !== null).map((heading) => heading.level);
-  const shift = levels.length ? Math.max(0, minLevel - Math.min(...levels)) : 0;
+  const highest = lines.reduce((level, line) => Math.min(level, parseHeading(line)?.level ?? level), 6);
+  const shift = Math.max(0, minLevel - highest);
   if (!shift) return linesToText(lines);
   return lines
     .map((line) => {

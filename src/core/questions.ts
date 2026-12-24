@@ -1,5 +1,5 @@
 import { CONTEXT_FILE, UNKNOWN, isSettled, type ProjectContext } from "./context.js";
-import { scanLines } from "./markdown.js";
+import { scanLines, stripComments, type Line } from "./markdown.js";
 import { isDecided, isUnknown } from "./placeholder.js";
 import { normalizeNewlines, squash } from "./text.js";
 
@@ -64,63 +64,87 @@ interface ParsedQuestion extends Question {
 }
 
 const LABEL = /^(\s*(?:[-*+]\s+)?[*_]*answer[*_]*:[*_]*)\s*(.*)$/i;
+/** What BeforeCode writes when the project context answers a question. */
+const POINTER = `see ${CONTEXT_FILE}`;
+
+function indentOf(line: string): number {
+  return /^\s*/.exec(line.replaceAll("\t", "    "))![0].length;
+}
 
 function scanQuestions(markdown: string): ParsedQuestion[] {
+  const raw = scanLines(markdown);
+  const lines = stripComments(raw);
   const questions: ParsedQuestion[] = [];
-  const answers = new Map<ParsedQuestion, string[]>();
-  let indent = 0;
 
-  scanLines(markdown).forEach((line, index) => {
-    const last = questions.at(-1);
-    const label = line.code || !last ? null : LABEL.exec(line.text);
-    if (label) {
-      last!.answerLine ??= index;
-      answers.get(last!)!.push(label[2]!);
-      return;
-    }
-    const depth = /^\s*/.exec(line.text)![0].length;
-    const task = line.code ? null : /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line.text);
+  lines.forEach((line, index) => {
+    if (line.code) return;
+    const task = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line.text);
     // Files from v0.2 used plain bullets without a checkbox.
-    const plain = line.code || task ? null : /^[-*+]\s+(.*\?)\s*$/.exec(line.text);
-    if (task || plain) {
-      const raw = task ? task[2]! : plain![1]!;
-      const text = squash(raw.replace(/<!--.*?-->/g, ""));
-      const id = /<!--\s*question:([a-z0-9-]+)\s*-->/.exec(raw)?.[1];
-      const spec = QUESTIONS.find((item) => (id ? item.id === id : item.text === text || item.was === text));
-      const question = { id: id ?? null, text, answer: null, answered: task ? task[1] !== " " : false, line: index, answerLine: null, spec };
-      questions.push(question);
-      answers.set(question, []);
-      indent = depth;
-    } else if (last && line.text.trim() && depth > indent) {
-      // Text below a question, indented further than the question itself, is part of its answer.
-      answers.get(last)!.push(line.text.trim().replace(/^[-*+]\s+/, ""));
-    }
+    const plain = task ? null : /^[-*+]\s+(.*\?)\s*$/.exec(line.text);
+    if (!task && !plain) return;
+    const text = squash(task ? task[2]! : plain![1]!);
+    const id = /<!--\s*question:([a-z0-9-]+)\s*-->/.exec(raw[index]!.text)?.[1] ?? null;
+    const spec = QUESTIONS.find((item) => (id ? item.id === id : item.text === text || item.was === text));
+    questions.push({ id, text, answer: null, answered: task ? task[1] !== " " : false, line: index, answerLine: null, spec });
   });
 
-  for (const [question, parts] of answers) {
-    const answer = squash(parts.filter((part) => !isUnknown(part)).join(" "));
-    if (!isDecided(answer)) continue;
+  questions.forEach((question, position) => {
+    const end = questions[position + 1]?.line ?? lines.length;
+    const answer = readAnswer(lines, question, end);
+    if (!isDecided(answer)) return;
     question.answered = true;
-    if (!answer.startsWith("see ")) question.answer = answer;
-  }
+    if (answer !== POINTER) question.answer = answer;
+  });
   return questions;
+}
+
+/**
+ * The text after "Answer:" decides. When it says TBD, a note around it does not close the question.
+ * The indented lines below count only as a continuation, or when there is no such label.
+ */
+function readAnswer(lines: Line[], question: ParsedQuestion, end: number): string {
+  let label: string | null = null;
+  let base = indentOf(lines[question.line]!.text);
+  const below: string[] = [];
+  for (let index = question.line + 1; index < end; index += 1) {
+    const line = lines[index]!;
+    const match: RegExpExecArray | null = line.code || label !== null ? null : LABEL.exec(line.text);
+    if (match) {
+      question.answerLine = index;
+      label = match[2]!.trim();
+      base = indentOf(line.text);
+      below.length = 0;
+    } else if (!line.text.trim()) continue;
+    else if (indentOf(line.text) > base) below.push(line.text.trim().replace(/^[-*+]\s+/, ""));
+    else if (label !== null || !line.code) break;
+  }
+  if (label && !isDecided(label)) return "";
+  return squash([label ?? "", ...below].filter((part) => !isUnknown(part)).join(" "));
 }
 
 export function parseQuestions(markdown: string): Question[] {
   return scanQuestions(markdown).map(({ id, text, answer, answered }) => ({ id, text, answer, answered }));
 }
 
-/** Ticks questions that the project context now answers. Other questions are left alone. */
-export function settleQuestions(markdown: string, context: ProjectContext): { content: string; settled: string[] } {
+/** Ticks questions that the project context now answers, and opens them again when it no longer does. */
+export function settleQuestions(markdown: string, context: ProjectContext): { content: string; settled: string[]; reopened: string[] } {
   const lines = normalizeNewlines(markdown).split("\n");
   const settled: string[] = [];
+  const reopened: string[] = [];
   for (const { line, answerLine, answered, spec, text } of scanQuestions(markdown)) {
-    if (answered || !spec?.answeredBy?.(context)) continue;
-    lines[line] = lines[line]!.replace(/^(\s*[-*+]\s+)(?:\[ \]\s+)?/, "$1[x] ");
+    const hasAnswer = spec?.answeredBy?.(context);
+    if (hasAnswer === undefined) continue;
     const label = answerLine === null ? null : LABEL.exec(lines[answerLine]!);
-    // "Answer: TBD, ask Ravi" keeps its note. Only a bare TBD is replaced.
-    if (label && isUnknown(label[2]!)) lines[answerLine!] = `${label[1]} see ${CONTEXT_FILE}`;
-    settled.push(text);
+    if (!answered && hasAnswer) {
+      lines[line] = lines[line]!.replace(/^(\s*[-*+]\s+)(?:\[ \]\s+)?/, "$1[x] ");
+      // "Answer: TBD, ask Ravi" keeps its note. Only a bare TBD is replaced.
+      if (label && isUnknown(label[2]!)) lines[answerLine!] = `${label[1]} ${POINTER}`;
+      settled.push(text);
+    } else if (answered && !hasAnswer && label?.[2]!.trim() === POINTER) {
+      lines[line] = lines[line]!.replace(/\[[xX]\]/, "[ ]");
+      lines[answerLine!] = `${label[1]} ${UNKNOWN}`;
+      reopened.push(text);
+    }
   }
-  return { content: lines.join("\n"), settled };
+  return { content: lines.join("\n"), settled, reopened };
 }

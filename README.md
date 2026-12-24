@@ -114,10 +114,11 @@ your-project/
 
 ```text
 $ npx beforecode doctor
-Small app: 17% ready
-Not ready yet: 19 unfinished sections, 11 open questions.
+Small app: 18% ready
+Not ready yet: Problem not decided in the project context, ...
 
 04-prd.md  27%
+  - Problem: empty (comes from the project context)
   - Goals: empty
   - Functional Requirements: unfinished
 ```

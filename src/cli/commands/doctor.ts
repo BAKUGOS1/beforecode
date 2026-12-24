@@ -2,7 +2,7 @@ import type { ProjectAudit } from "../../core/audit.js";
 import { CONTEXT_FILE } from "../../core/context.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
-import type { HandoffState, Project } from "../../workspace/project.js";
+import type { HandoffState, Project, SyncReport } from "../../workspace/project.js";
 import type { Command } from "../command.js";
 import { OPTIONS, auditData, gate, openProject, verdict } from "../shared.js";
 
@@ -19,7 +19,7 @@ export const doctor: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
-    const outdated = await findOutdated(project);
+    const { outdated, unmanaged } = await previewSync(project);
     const handoff = await project.handoffState();
     const steps = nextSteps(audit, project, outdated.length > 0, handoff);
 
@@ -35,16 +35,17 @@ export const doctor: Command = {
     const open = audit.questions.filter((question) => !question.answered);
     if (open.length) text.push("", "Open questions:", ...open.map((question) => `  - ${question.text}`));
     if (outdated.length) text.push("", "Out of date:", ...outdated.map((path) => `  - ${path}`));
+    if (unmanaged.length) text.push("", "Without markers, so sync cannot update them:", ...unmanaged.map(({ file, blocks }) => `  - ${file}: ${blocks.join(", ")}`));
     text.push("", "Next steps:", ...steps.map((step, index) => `${index + 1}. ${step}`), ...lines);
 
-    return { text, data: { ...auditData(audit), outdated, handoff, config: project.hasConfig, nextSteps: steps }, exitCode };
+    return { text, data: { ...auditData(audit), outdated, unmanaged, handoff, config: project.hasConfig, nextSteps: steps }, exitCode };
   }
 };
 
-async function findOutdated(project: Project): Promise<string[]> {
-  if (!project.hasContext || project.unknownType) return [];
-  const { changes } = await project.sync({ dryRun: true });
-  return changes.map((change) => change.path);
+async function previewSync(project: Project): Promise<{ outdated: string[]; unmanaged: SyncReport["unmanaged"] }> {
+  if (!project.hasContext || project.unknownType) return { outdated: [], unmanaged: [] };
+  const { changes, report } = await project.sync({ dryRun: true });
+  return { outdated: changes.map((change) => change.path), unmanaged: report.unmanaged };
 }
 
 function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, handoff: { agents: HandoffState; handoff: HandoffState }): string[] {
@@ -53,8 +54,15 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, han
   if (!project.hasConfig && !project.files.size) return ["Run beforecode start to capture the project context."];
 
   if (project.unknownType) steps.push(`Fix the Project Type in ${context}. "${project.unknownType}" is not known. Run beforecode list types to see the names.`);
-  if (audit.contextGaps.length) steps.push(`Fill in ${audit.contextGaps.join(", ")} in ${context}, then run beforecode sync.`);
+  const gaps = audit.contextGaps.filter((gap) => gap !== "Project Type");
+  const open = audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections.filter((section) => section.status !== "done"));
+  const fromContext = [...new Set(open.filter((section) => section.fromContext && project.hasContext).map((section) => section.title))];
+  if (gaps.length) steps.push(`Fill in ${gaps.join(", ")} in ${context}, then run beforecode sync.`);
   else if (outdated) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
+
+  if (!gaps.length && !outdated && fromContext.length) {
+    steps.push(`Replace what is still TBD in ${context}, or write N/A there, then run beforecode sync. It fills: ${fromContext.join(", ")}.`);
+  }
 
   if (audit.missing.length) {
     const count = plural(audit.missing.length, "missing document");
@@ -65,12 +73,12 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, han
   if (audit.openQuestions) {
     steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.path(QUESTIONS_FILE)}. Write "Answer: ..." below a question, or tick its box.`);
   }
-  const open = audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections);
-  if (open.some((section) => section.status !== "done" && !(section.fromContext && project.hasContext))) {
+  if (open.some((section) => !(section.fromContext && project.hasContext))) {
     steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
   }
 
-  if (handoff.agents === "other") steps.push("Run beforecode handoff --merge to add the plan to your AGENTS.md.");
+  const others = [...(handoff.agents === "other" ? ["AGENTS.md"] : []), ...(handoff.handoff === "other" ? [project.path("ai-handoff.md")] : [])];
+  if (others.length) steps.push(`Run beforecode handoff --merge to add the plan to your own ${others.join(" and ")}.`);
   else if (handoff.agents === "none" || handoff.handoff !== "plan") steps.push("Run beforecode handoff before an AI agent starts coding.");
   return steps.length ? steps : ["Nothing. The plan is ready to build."];
 }

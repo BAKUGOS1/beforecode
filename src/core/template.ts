@@ -1,6 +1,6 @@
 import { findBlocks, isEdited, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
 import { UNKNOWN, formatList, formatText, type ProjectContext } from "./context.js";
-import { headingKey, isDividerRow, splitRow, tableCell } from "./markdown.js";
+import { headingKey, isDividerRow, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
 import { isDecided, isUnknown } from "./placeholder.js";
 import { detectEol, fingerprint, normalizeNewlines, squash } from "./text.js";
 
@@ -47,9 +47,16 @@ export interface SyncResult {
   notes: string[];
 }
 
-/** True when BeforeCode could keep a document made from this template up to date. */
-export function hasBlocks(template: string): boolean {
-  return /\{\{\s*block:/.test(template);
+/** The managed blocks that a document from this template should have, but does not. */
+export function missingBlocks(template: string, document: string): string[] {
+  const found = new Set(findBlocks(document).map((block) => block.name));
+  const headings = new Set(parseOutline(document).sections.map((section) => headingKey(section.title)));
+  const missing = parseOutline(template).sections.flatMap((section) => {
+    const names = [...linesToText(section.lines).matchAll(/\{\{\s*block:([a-z-]+)\s*\}\}/g)].map((match) => match[1]!);
+    // Deleting a whole section is a decision. Deleting only its markers cuts it off from sync.
+    return found.size && !headings.has(headingKey(section.title)) ? [] : names;
+  });
+  return [...new Set(missing)].filter((name) => !found.has(name));
 }
 
 /** Brings the managed blocks of one document up to date and touches nothing else. */
@@ -96,15 +103,17 @@ function requirementRow(columns: string[], number: number, feature: string): str
   return row(
     columns.map((column, index) => {
       if (index === requirementColumn(columns)) return tableCell(neutralize(feature));
-      if (headingKey(column) === "id") return `FR-${String(number).padStart(3, "0")}`;
+      if (/\bid$/.test(headingKey(column))) return `FR-${String(number).padStart(3, "0")}`;
       return headingKey(column) === "priority" ? "Must" : UNKNOWN;
     })
   );
 }
 
 function requirementColumn(columns: string[]): number {
-  const index = columns.findIndex((column) => /requirement|feature/i.test(column));
-  return index === -1 ? Math.min(1, columns.length - 1) : index;
+  const keys = columns.map(headingKey);
+  const exact = keys.findIndex((key) => /^(?:requirements?|features?)$/.test(key));
+  const close = keys.findIndex((key) => /requirement|feature/.test(key) && !/\b(?:id|no|number|area)$/.test(key));
+  return [exact, close].find((index) => index !== -1) ?? Math.min(1, columns.length - 1);
 }
 
 function renderTable(context: ProjectContext): string {

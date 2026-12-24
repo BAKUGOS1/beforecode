@@ -46,7 +46,7 @@ Clients need one place to track work
 - If you edited it, your text stays and `sync` tells you. Delete the text between the markers to take the context value again.
 - Everything outside the markers is yours and is never touched.
 - New features become new rows in the requirements table. Your priority and acceptance criteria stay.
-- Questions that the context now answers are ticked.
+- Questions that the context now answers are ticked. They open again if you remove the answer.
 
 Documents made with version 0.2 have no markers. They keep working, but `sync` cannot update them, and it lists them so you can check them by hand.
 
