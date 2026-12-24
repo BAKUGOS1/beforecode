@@ -57,6 +57,11 @@ test("lists keep commas inside bullets and ignore placeholders", () => {
   assert.deepEqual(read("| ID | Feature |\n|---|---|\n| 1 | Login |\n| 2 | Reports |").features, ["Login", "Reports"]);
   assert.deepEqual(read("Next.js, Postgres").features, ["Next.js", "Postgres"]);
   assert.deepEqual(read("Staff log in, see today's jobs, and close them. Owners get a report.").features.length, 1);
+  assert.deepEqual(parseList("TBD, ask Ravi"), ["TBD, ask Ravi"]);
+  const two = read("### Must\n\n| ID | Feature |\n|---|---|\n| 1 | Login |\n\n### Later\n\n| ID | Feature |\n|---|---|\n| 2 | Export |");
+  assert.deepEqual(two.features, ["Login", "Export"]);
+  assert.deepEqual(read("| Role | Feature |\n|---|---|\n| Admin | Reports |").features, ["Reports"]);
+  assert.deepEqual(parseIdeaDocument("x\n\n## Tech stack\n\n| Area | Tech |\n|---|---|\n| Frontend | React |").tech, ["React"]);
   assert.deepEqual(read("- Backend\n\t- Node\n\t- Postgres").features, ["Backend: Node; Postgres"]);
   assert.deepEqual(read("- login\n### Reports\n- monthly PDF").features, ["login", "monthly PDF"]);
   const wide = read("| Priority | Feature | Why |\n|---|---|---|\n| P0 | Login | One shared phone |");
@@ -109,10 +114,10 @@ test("comments are ignored, but not when they are inside inline code", () => {
 });
 
 test("undecided is recognised in every usual spelling", () => {
-  for (const text of ["TBD", "tbd.", "To be decided", "to be determined later", "- To be confirmed", "Cache: to be decided", "TODO: write", "TODO write this later", "| TODO |", "x TBD y", "**To be decided**", "- **Login:** to be decided", "- [ ] to be decided", "- Login: TODO decide provider", "| Frontend | TODO ask Ravi | |", "- Limit: ???"]) {
+  for (const text of ["TBD", "tbd.", "To be decided", "to be determined later", "- To be confirmed", "Cache: to be decided", "TODO: write", "TODO write this later", "| TODO |", "x TBD y", "**To be decided**", "- **Login:** to be decided", "- [ ] to be decided", "- Login: TODO decide provider", "| Frontend | TODO ask Ravi | |", "- Limit: ???", "To be confirmed, ask Ravi", "- Date: to be confirmed with the client on Monday"]) {
     assert.equal(hasPlaceholder(text), true, text);
   }
-  for (const text of ["A TODO app", "- TODO list with reminders", "An email to be confirmed by the user", "`TBD` is allowed", "| Pending | To be confirmed by the host in 24 hours |", "- Empty cart: To be confirmed by the host"]) {
+  for (const text of ["A TODO app", "- TODO list with reminders", "An email to be confirmed by the user", "`TBD` is allowed", "| Pending | To be confirmed by the host in 24 hours |", "- Empty cart: To be confirmed by the host", "TODO board", "Простое TODO приложение", "छात्रों के लिए TODO ऐप"]) {
     assert.equal(hasPlaceholder(text), false, text);
   }
   assert.deepEqual(["TBD", "", "???"].map(isUnknown), [true, true, true]);
@@ -221,6 +226,8 @@ test("deleting TBD is not the same as writing something", () => {
   const trd = registry.template("trd");
   const cleared = renderTemplate(trd.content, context({})).replaceAll("TBD", "").replaceAll("|  |", "||");
   for (const section of auditDocument(cleared, trd, registry.boilerplate)) assert.equal(section.status, "empty", section.title);
+  const listed = auditDocument("## Reliability and Security\n\n- Login:\n\n  - phone code by SMS\n  - admin password", trd);
+  assert.equal(listed[0]!.status, "done");
   const half = cleared.replace(/\| Frontend.*/, "| Frontend | React | The team knows it |");
   assert.equal(auditDocument(half, trd).find((section) => section.title === "Tech Stack")!.status, "partial");
 });
@@ -269,6 +276,10 @@ test("questions are answered by a tick, by an answer or by the context", () => {
   assert.equal(answered("  - Answer: TBD\n  - Note: ask Ravi on Monday").answered, false);
   assert.equal(answered("  Ask Priya\n  - Answer: TBD\n    - call on Friday").answered, false);
   assert.equal(answered("  <!-- a hidden note -->").answered, false);
+  assert.equal(answered("  - Answer:\n  - 40% weekly return\n  - Ten paying teams").answer, "40% weekly return Ten paying teams");
+  assert.equal(answered("  - Answer:\n- [ ] B?\n  - Answer: yes").answered, false);
+  const checklist = parseQuestions("- [ ] A?\n  - Answer:\n    - [ ] Print an invoice\n    - [ ] Pay by card\n- [ ] B?");
+  assert.deepEqual(checklist.map((item) => [item.text, item.answered]), [["A?", true], ["B?", false]]);
   assert.equal(answered("  - Answer: see the login flow in 06-ux-flows.md").answer, "see the login flow in 06-ux-flows.md");
   const ticked = settleQuestions(document, context({ idea: "x", tech: ["Node"] })).content;
   assert.deepEqual(settleQuestions(ticked, context({ idea: "x" })), { content: document, settled: [], reopened: ["Which frontend, backend, database and login system should be used?"] });

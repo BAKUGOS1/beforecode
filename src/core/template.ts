@@ -51,10 +51,12 @@ export interface SyncResult {
 export function missingBlocks(template: string, document: string): string[] {
   const found = new Set(findBlocks(document).map((block) => block.name));
   const headings = new Set(parseOutline(document).sections.map((section) => headingKey(section.title)));
+  // Documents from v0.2 have a "Source Context" section and never had markers.
+  const isOld = headings.has("source context");
   const missing = parseOutline(template).sections.flatMap((section) => {
     const names = [...linesToText(section.lines).matchAll(/\{\{\s*block:([a-z-]+)\s*\}\}/g)].map((match) => match[1]!);
     // Deleting a whole section is a decision. Deleting only its markers cuts it off from sync.
-    return found.size && !headings.has(headingKey(section.title)) ? [] : names;
+    return !isOld && !headings.has(headingKey(section.title)) ? [] : names;
   });
   return [...new Set(missing)].filter((name) => !found.has(name));
 }

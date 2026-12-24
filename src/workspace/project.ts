@@ -16,6 +16,7 @@ import { renderAgents, renderHandoff } from "../core/handoff.js";
 import type { Registry } from "../core/pack.js";
 import { QUESTIONS_FILE, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
 import { missingBlocks, renderTemplate, syncDocument, withEol } from "../core/template.js";
+import { isDecided } from "../core/placeholder.js";
 import { closeFence } from "../core/markdown.js";
 import { detectEol } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -219,6 +220,9 @@ export class Project {
       if (result.kept.length) report.kept.push({ file: this.path(name), blocks: result.kept });
       for (const note of result.notes) report.notes.push({ file: this.path(name), text: note });
     }
+
+    const undecided = context.features.filter((feature) => !isDecided(feature));
+    if (undecided.length) report.notes.push({ file: this.path(CONTEXT_FILE), text: `not decided yet, so not in the requirements: ${undecided.join("; ")}` });
 
     const audit = this.auditFiles(type.name, plan.files, context);
     report.missing = audit.missing;

@@ -367,7 +367,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("sync says when it cannot update a document", () =>
     Sandbox.use(async (box) => {
       await box.ok(...EXAMPLE);
-      await box.write("docs/05-prd.md", "# PRD\n\n## Goals\n\nMine\n");
+      await box.write("docs/05-prd.md", "# PRD\n\n## Problem\n\nMine\n");
       const output = await box.ok("sync");
       assert.match(output, /cannot update these parts[\s\S]*docs\/05-prd\.md/);
       await box.edit("docs/03-project-brief.md", /<!-- \/?beforecode:problem.*-->\n/, "");
@@ -527,5 +527,20 @@ describe("command line", { concurrency: 8 }, () => {
       await rm(join(box.cwd, "docs", "04-prd.md"));
       for (const command of ["handoff", "init", "sync"]) assert.match((await box.run(command)).err, /not saved as UTF-8/, command);
       assert.equal(await box.read("AGENTS.md"), agents);
+    }));
+
+  test("an undecided feature stays a gap and never becomes a requirement", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Bills", "--features", "TBD, ask Ravi");
+      assert.doesNotMatch(await box.read("docs/04-prd.md"), /FR-001 \| (?:TBD, )?ask Ravi/);
+      assert.ok((await box.json("check")).contextGaps.includes("MVP Features"));
+      assert.match(await box.ok("sync"), /not decided yet, so not in the requirements: TBD, ask Ravi/);
+    }));
+
+  test("deleting an optional section is not reported as a missing marker", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.edit("docs/07-trd.md", /## Declared Preferences[\s\S]*?(?=## Tech Stack)/, "");
+      assert.doesNotMatch(await box.ok("doctor"), /Without markers/);
     }));
 });

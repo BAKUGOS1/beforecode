@@ -2,17 +2,22 @@
 
 const ANYWHERE = /\b(?:TBD|TBC|FIXME)\b/i;
 
-/**
- * True when a value starts by saying that it is still open. "To be confirmed by the host" and
- * "TODO list with reminders" are real product text, so those two need a closer look.
- */
+// "TODO board" is a product, "TODO ask Ravi" is a reminder.
+const TODO_PRODUCTS = "apps?|boards?|cards?|items?|lists?|managers?|notes?|planners?|reminders?|tasks?|tools?|trackers?|widgets?";
+
+/** The marks that may stand before the first word. */
+const START = "^[^\\p{L}\\p{N}]*";
+const OPENERS = [
+  new RegExp(`${START}(?:TBD|TBC|FIXME|to be (?:decided|determined|defined))(?![\\p{L}\\p{N}])`, "iu"),
+  // "To be confirmed by the host" describes the product. "To be confirmed, ask Ravi" does not.
+  new RegExp(`${START}to be confirmed(?![\\p{L}\\p{N}])(?!\\s+by\\s+(?:the|an?)\\s)`, "iu"),
+  new RegExp(`${START}TODO(?![\\p{L}\\p{N}])(?!\\s+(?:${TODO_PRODUCTS})(?![\\p{L}\\p{N}]))`, "u"),
+  /^\s*\?+\s*$/
+];
+
+/** True when a value starts by saying that it is still open. */
 function startsOpen(value: string): boolean {
-  return (
-    /^\W*(?:TBD|TBC|FIXME|to be (?:decided|determined|defined))(?![\p{L}\p{N}])/iu.test(value) ||
-    /^\W*to be confirmed\s*(?:later|soon)?\W*$/i.test(value) ||
-    /^\W*TODO(?![\p{L}\p{N}])(?!\s+(?:apps?|items?|lists?|tasks?)\b)/u.test(value) ||
-    /^\s*\?+\s*$/.test(value)
-  );
+  return OPENERS.some((pattern) => pattern.test(value));
 }
 
 /** Removes list marks, checkboxes, quotes and emphasis, so "- [ ] **TBD**" reads like "- TBD". */

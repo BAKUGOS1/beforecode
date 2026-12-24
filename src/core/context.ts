@@ -83,6 +83,8 @@ export function isSettled(value: string | string[]): boolean {
 
 /** Splits at commas, but not inside brackets, and drops a joining "and". */
 function splitCommas(text: string): string[] {
+  // "TBD, ask Ravi" is one open point, not a feature called "ask Ravi".
+  if (!isDecided(text)) return [text];
   const items = [""];
   let depth = 0;
   for (const char of text) {
@@ -109,7 +111,7 @@ const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
  * Reads the list a person wrote below a heading: bullets, a table, sub-headings, or plain text.
  * Text around the list is returned as `rest`, so the caller can keep it.
  */
-export function parseListSection(lines: Line[]): { items: string[]; rest: string } {
+export function parseListSection(lines: Line[], kind: ListField): { items: string[]; rest: string } {
   const text = lines.filter((line) => !line.code);
   const rest: string[] = lines.filter((line) => line.code).map((line) => line.text);
   const result = (items: string[]) => ({ items: cleanList(items), rest: rest.join("\n").trim() });
@@ -137,13 +139,18 @@ export function parseListSection(lines: Line[]): { items: string[]; rest: string
     return result(items.map((item) => (item.children.length ? `${item.text.replace(/:\s*$/, "")}: ${item.children.join("; ")}` : item.text)));
   }
 
-  const divider = text.findIndex((line) => isDividerRow(line.text));
-  if (divider > 0) {
-    const columns = splitRow(text[divider - 1]!.text) ?? [];
-    const rows = text.slice(divider + 1).map((line) => splitRow(line.text));
-    // Only one column fits into a list, so a bigger table is also kept as it is.
-    for (const line of text) if (columns.length > 1 || splitRow(line.text) === null) rest.push(line.text);
-    return result(rows.map((row) => row?.[listColumn(columns)] ?? ""));
+  if (text.some((line, index) => index > 0 && isDividerRow(line.text))) {
+    const items: string[] = [];
+    let columns: string[] = [];
+    text.forEach((line, index) => {
+      const cells = splitRow(line.text);
+      const isHead = cells !== null && isDividerRow(text[index + 1]?.text ?? "");
+      if (isHead) columns = cells;
+      else if (cells && !isDividerRow(line.text)) items.push(cells[listColumn(columns, kind)] ?? "");
+      // Only one column fits into a list, so a bigger table is also kept as it is.
+      if (columns.length > 1 || cells === null) rest.push(line.text);
+    });
+    return result(items);
   }
 
   const headings = text.map(parseHeading).filter((heading) => heading !== null);
@@ -156,10 +163,18 @@ export function parseListSection(lines: Line[]): { items: string[]; rest: string
   return result(paragraphs.flatMap((paragraph) => (/[.!?](?:\s|$)/.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
-function listColumn(columns: string[]): number {
-  const named = columns.findIndex((column) => /^(?:features?|requirements?|users?|roles?|personas?|names?|items?|tools?|technology|choice)$/i.test(column));
-  if (named !== -1) return named;
-  return Math.max(0, columns.findIndex((column) => !/^(?:id|no\.?|nr\.?|#|priority|status|phase|layer|)$/i.test(column)));
+const COLUMN_NAMES: Record<ListField, RegExp> = {
+  users: /^(?:target )?(?:users?|roles?|personas?|audience)$/,
+  features: /^(?:mvp )?(?:features?|requirements?)$/,
+  outOfScope: /^(?:out of scope|excluded|features?|requirements?)$/,
+  tech: /^(?:tech|technology|technologies|tools?|choice|stack)$/
+};
+
+/** The column of a table that holds the list: by its own name first, then the first one with real text. */
+function listColumn(columns: string[], kind: ListField): number {
+  const keys = columns.map(headingKey);
+  const named = [COLUMN_NAMES[kind], /^(?:names?|items?|titles?)$/].map((pattern) => keys.findIndex((key) => pattern.test(key))).find((index) => index !== -1);
+  return named ?? Math.max(0, keys.findIndex((key) => !/^(?:id|no|nr|priority|status|phase|layer|area|)$/.test(key)));
 }
 
 function findField(title: string, useAliases: boolean): Field | undefined {
@@ -170,7 +185,7 @@ function findField(title: string, useAliases: boolean): Field | undefined {
 /** Stores one section and returns the text that did not fit into the field. */
 function assign(context: ProjectContext, field: Field, lines: Line[], read: (text: string) => string = (text) => text): string {
   if (field.list) {
-    const { items, rest } = parseListSection(lines.map((line) => ({ ...line, text: read(line.text) })));
+    const { items, rest } = parseListSection(lines.map((line) => ({ ...line, text: read(line.text) })), field.key as ListField);
     context[field.key as ListField] = items;
     return rest;
   }

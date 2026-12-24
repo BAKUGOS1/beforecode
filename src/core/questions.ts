@@ -75,13 +75,17 @@ function scanQuestions(markdown: string): ParsedQuestion[] {
   const raw = scanLines(markdown);
   const lines = stripComments(raw);
   const questions: ParsedQuestion[] = [];
+  let answerIndent = Infinity;
 
   lines.forEach((line, index) => {
     if (line.code) return;
+    if (LABEL.test(line.text)) answerIndent = indentOf(line.text);
     const task = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line.text);
     // Files from v0.2 used plain bullets without a checkbox.
     const plain = task ? null : /^[-*+]\s+(.*\?)\s*$/.exec(line.text);
-    if (!task && !plain) return;
+    // A checklist below "Answer:" belongs to the answer.
+    if ((!task && !plain) || indentOf(line.text) > answerIndent) return;
+    answerIndent = Infinity;
     const text = squash(task ? task[2]! : plain![1]!);
     const id = /<!--\s*question:([a-z0-9-]+)\s*-->/.exec(raw[index]!.text)?.[1] ?? null;
     const spec = QUESTIONS.find((item) => (id ? item.id === id : item.text === text || item.was === text));
@@ -115,7 +119,9 @@ function readAnswer(lines: Line[], question: ParsedQuestion, end: number): strin
       base = indentOf(line.text);
       below.length = 0;
     } else if (!line.text.trim()) continue;
-    else if (indentOf(line.text) > base) below.push(line.text.trim().replace(/^[-*+]\s+/, ""));
+    else if (indentOf(line.text) > base || (label === "" && indentOf(line.text) === base && /^\s*[-*+]\s/.test(line.text))) {
+      below.push(line.text.trim().replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, ""));
+    }
     else if (label !== null || !line.code) break;
   }
   if (label && !isDecided(label)) return "";

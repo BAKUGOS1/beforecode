@@ -150,7 +150,7 @@ function auditSection(section: Section, known: KnownText): SectionStatus {
       hasHeading ||= !known.lines.has(key);
       return;
     }
-    const continues = /^\s+\S/.test(lines[index + 1]?.text ?? "");
+    const continues = /^\s/.test(lines.slice(index + 1).find((next) => next.text.trim())?.text ?? "");
     if (hasPlaceholder(text) || (known.labels.has(key) && !continues)) placeholder = true;
     if (!known.lines.has(key)) own.push(ownText(text));
   });
