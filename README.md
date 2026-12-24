@@ -114,7 +114,7 @@ your-project/
 
 ```text
 $ npx beforecode doctor
-Small app: 18% ready
+Small app: 17% ready
 Not ready yet: Problem not decided in the project context, ...
 
 04-prd.md  27%
