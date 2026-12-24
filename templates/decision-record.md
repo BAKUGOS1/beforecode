@@ -8,7 +8,7 @@ TBD
 
 ## Status
 
-<!-- Proposed, accepted, or replaced by a later decision -->
+<!-- For example: accepted on 3 March by the product owner -->
 
 TBD
 

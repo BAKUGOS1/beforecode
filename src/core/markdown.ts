@@ -34,8 +34,11 @@ export function scanLines(markdown: string): Line[] {
 
 export function parseHeading(line: Line): { level: number; title: string } | null {
   if (line.code) return null;
-  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line.text);
-  return match ? { level: match[1]!.length, title: squash(match[2] ?? "") } : null;
+  const marks = /^ {0,3}(#{1,6})(?=[ \t]|$)/.exec(line.text);
+  if (!marks) return null;
+  const words = squash(line.text.slice(marks[0].length)).split(" ");
+  if (/^#+$/.test(words.at(-1)!)) words.pop();
+  return { level: marks[1]!.length, title: words.join(" ") };
 }
 
 export interface Outline {
@@ -105,16 +108,18 @@ export function stripComments(lines: Line[]): Line[] {
         if (end === -1) break;
         rest = rest.slice(end + 3);
         open = false;
-      } else {
-        const start = rest.indexOf("<!--");
-        if (start === -1) {
-          kept += rest;
-          break;
-        }
-        kept += rest.slice(0, start);
-        rest = rest.slice(start + 4);
-        open = true;
+        continue;
       }
+      // Whatever comes first wins: a comment, or `inline code` that may contain "<!--".
+      const next = /<!--|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/.exec(rest);
+      if (!next) {
+        kept += rest;
+        break;
+      }
+      const isComment = next[1] === undefined;
+      kept += rest.slice(0, next.index) + (isComment ? "" : next[0]);
+      rest = rest.slice(next.index + next[0].length);
+      open = isComment;
     }
     return { text: kept, code: line.code };
   });

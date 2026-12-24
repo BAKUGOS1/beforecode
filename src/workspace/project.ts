@@ -15,14 +15,16 @@ import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff } from "../core/handoff.js";
 import type { Registry } from "../core/pack.js";
 import { QUESTIONS_FILE, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
-import { renderTemplate, syncDocument, withEol } from "../core/template.js";
+import { hasBlocks, renderTemplate, syncDocument, withEol } from "../core/template.js";
+import { closeFence } from "../core/markdown.js";
 import { detectEol } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
-import { applyChanges, insideProject, readMarkdownFolder, readOptional, type FileChange } from "./files.js";
+import { CONFIG_FILE, applyChanges, assertReadable, insideProject, readMarkdownFolder, readOptional, type FileChange } from "./files.js";
 import { loadRegistry } from "./packs.js";
 
 const AGENTS_FILE = "AGENTS.md";
 const HANDOFF_FILE = "ai-handoff.md";
+const RESERVED = [CONTEXT_FILE, QUESTIONS_FILE, HANDOFF_FILE];
 
 export interface ProjectOptions {
   cwd: string;
@@ -47,14 +49,17 @@ export interface WriteResult {
 /** One planning workspace on disk. Every command works through this class. */
 export class Project {
   readonly cwd: string;
-  readonly config: Config;
+  config: Config;
   readonly registry: Registry;
   readonly docsPath: string;
-  /** Documentation files by name. */
-  readonly files: Map<string, string>;
-  private readonly rawConfig: string | null;
+  /** Documentation files by name. They stay current after every write. */
+  readonly files = new Map<string, string>();
+  /** Names on disk that differ only in capital letters from the name BeforeCode uses. */
+  private readonly realNames = new Map<string, string>();
+  private rawConfig: string | null;
   private readonly requestedType: string | undefined;
   private readonly requestedName: string | undefined;
+  private readonly requestedPacks: string[];
 
   private constructor(options: ProjectOptions, config: Config, raw: string | null, registry: Registry, docsPath: string, files: Map<string, string>) {
     this.cwd = options.cwd;
@@ -62,16 +67,20 @@ export class Project {
     this.rawConfig = raw;
     this.registry = registry;
     this.docsPath = docsPath;
-    this.files = files;
-    this.requestedType = options.type;
+    for (const [name, content] of files) {
+      const reserved = RESERVED.find((item) => item === name.toLowerCase());
+      if (reserved && reserved !== name && !files.has(reserved)) this.realNames.set(reserved, name);
+      this.files.set(this.realNames.get(reserved ?? "") === name ? reserved! : name, content);
+    }
+    this.requestedType = options.type === undefined ? undefined : registry.type(options.type).name;
     this.requestedName = options.name;
+    this.requestedPacks = options.packs ?? [];
   }
 
   static async open(options: ProjectOptions): Promise<Project> {
     const { config, raw } = await loadConfig(options.cwd);
     const packs = [...new Set([...config.packs, ...(options.packs ?? [])])];
     const registry = await loadRegistry(options.cwd, packs);
-    if (options.type !== undefined) registry.type(options.type);
     const docsPath = options.docs === undefined ? config.docsPath : insideProject(options.cwd, options.docs, "--docs");
     const files = await readMarkdownFolder(join(options.cwd, docsPath));
     return new Project(options, { ...config, packs, docsPath }, raw, registry, docsPath, files);
@@ -85,8 +94,28 @@ export class Project {
     return this.files.has(CONTEXT_FILE);
   }
 
+  /** --type first, then the context file, then the settings. */
   get type(): string {
-    return this.requestedType ?? this.config.projectType ?? (this.context().projectType || "small");
+    if (this.requestedType) return this.requestedType;
+    const type = this.registry.findType(this.context().projectType);
+    return type?.name ?? this.registry.type(this.config.projectType ?? "small").name;
+  }
+
+  /** The type this project is saved with, whatever --type says. */
+  get savedType(): string | null {
+    const saved = this.files.get(CONTEXT_FILE);
+    const type = saved === undefined ? undefined : this.registry.findType(parseContextDocument(saved).projectType);
+    return type?.name ?? this.config.projectType;
+  }
+
+  /** The type in the context file when no installed pack knows it, otherwise null. */
+  get unknownType(): string | null {
+    const { projectType } = this.context();
+    return this.hasContext && projectType && !this.registry.findType(projectType) ? projectType : null;
+  }
+
+  path(name: string): string {
+    return `${this.docsPath}/${this.realNames.get(name) ?? name}`;
   }
 
   /** The saved context. Name and type fall back to the config. */
@@ -95,11 +124,16 @@ export class Project {
     const context = saved === undefined ? emptyContext() : parseContextDocument(saved);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
     context.projectType ||= this.requestedType ?? this.config.projectType ?? "";
+    context.projectType = this.registry.findType(context.projectType)?.name ?? context.projectType;
     return context;
   }
 
   audit(): ProjectAudit {
-    return auditProject({ registry: this.registry, type: this.type, files: this.files, questionsFile: QUESTIONS_FILE });
+    return this.auditFiles(this.type, this.files, this.context());
+  }
+
+  private auditFiles(type: string, files: Map<string, string>, context: ProjectContext): ProjectAudit {
+    return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null });
   }
 
   /** Captures the context first, then writes every document the project type needs. */
@@ -107,13 +141,13 @@ export class Project {
     if (this.hasContext && !force) {
       throw new BeforeCodeError(
         "CONTEXT_EXISTS",
-        `This project already has a context: ${this.docsPath}/${CONTEXT_FILE}`,
+        `This project already has a context: ${this.path(CONTEXT_FILE)}`,
         "Edit that file and run beforecode sync. To start again, use --force (the old files are backed up first)."
       );
     }
     const context = mergeContext(emptyContext(), input);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
-    const chosen = this.requestedType ?? context.projectType.toLowerCase();
+    const chosen = this.requestedType ?? context.projectType;
     const detection = chosen ? null : detectType([context.idea, context.problem, ...context.features].join("\n"), this.registry);
     context.projectType = this.registry.type(chosen || detection!.type).name;
 
@@ -131,7 +165,12 @@ export class Project {
     if (this.hasContext) {
       for (const [flag, wanted, saved] of [["--type", this.requestedType, context.projectType], ["--name", this.requestedName, context.projectName]]) {
         if (wanted !== undefined && saved && wanted !== saved) {
-          throw new BeforeCodeError("CONTEXT_WINS", `${flag} ${wanted} does not match ${this.docsPath}/${CONTEXT_FILE}, which says "${saved}".`, "Change it in that file, then run beforecode sync.");
+          const packs = this.requestedPacks.map((pack) => ` --pack ${pack}`).join("");
+          throw new BeforeCodeError(
+            "CONTEXT_WINS",
+            `${flag} ${wanted} does not match ${this.path(CONTEXT_FILE)}, which says "${saved}".`,
+            `Change it to "${wanted}" in that file, then run beforecode init${packs}.`
+          );
         }
       }
     } else {
@@ -151,14 +190,15 @@ export class Project {
   }
 
   /** Carries edits of the context file into the other documents. */
-  async sync({ dryRun }: WriteOptions = {}): Promise<WriteResult & { report: SyncReport }> {
+  async sync({ dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & { report: SyncReport }> {
     if (!this.hasContext) {
-      throw new BeforeCodeError("NO_CONTEXT", `There is no ${this.docsPath}/${CONTEXT_FILE} to sync from.`, "Run beforecode start first.");
+      throw new BeforeCodeError("NO_CONTEXT", `There is no ${this.path(CONTEXT_FILE)} to sync from.`, "Run beforecode start first.");
     }
+    assertReadable(this.files.get(CONTEXT_FILE)!, this.path(CONTEXT_FILE));
     const context = this.namedContext();
-    const type = this.registry.type(context.projectType.toLowerCase());
+    const type = this.registry.type(context.projectType);
     const plan = new Plan(this);
-    const report: SyncReport = { updated: [], kept: [], notes: [], settled: [], missing: [] };
+    const report: SyncReport = { updated: [], kept: [], notes: [], settled: [], missing: [], unmanaged: [] };
 
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
@@ -171,14 +211,19 @@ export class Project {
       const result = syncDocument(content, context);
       if (result.updated.length) {
         plan.update(name, result.content);
-        report.updated.push({ file: `${this.docsPath}/${name}`, blocks: result.updated });
+        report.updated.push({ file: this.path(name), blocks: result.updated });
       }
-      if (result.kept.length) report.kept.push({ file: `${this.docsPath}/${name}`, blocks: result.kept });
-      for (const note of result.notes) report.notes.push({ file: `${this.docsPath}/${name}`, text: note });
+      if (result.kept.length) report.kept.push({ file: this.path(name), blocks: result.kept });
+      for (const note of result.notes) report.notes.push({ file: this.path(name), text: note });
     }
 
-    const audit = auditProject({ registry: this.registry, type: type.name, files: plan.files, questionsFile: QUESTIONS_FILE });
+    const audit = this.auditFiles(type.name, plan.files, context);
     report.missing = audit.missing;
+    for (const doc of audit.documents) {
+      if (doc.file && hasBlocks(this.registry.template(doc.template).content) && !findBlocks(plan.files.get(doc.file)!).length) {
+        report.unmanaged.push(this.path(doc.file));
+      }
+    }
     for (const target of await this.handoffTargets(context, audit)) {
       if (target.current === null) continue;
       const block = findBlocks(target.current).find((item) => item.name === "handoff");
@@ -196,8 +241,9 @@ export class Project {
   }
 
   /** Writes AGENTS.md and ai-handoff.md with the real facts of this project. */
-  async handoff({ force, dryRun, merge }: WriteOptions & { merge?: boolean | undefined } = {}): Promise<WriteResult> {
+  async handoff({ force, dryRun, merge }: WriteOptions & { merge?: boolean | undefined } = {}): Promise<WriteResult & { edited: string[] }> {
     const plan = new Plan(this);
+    const edited: string[] = [];
     for (const target of await this.handoffTargets(this.namedContext(), this.audit())) {
       const block = renderBlock("handoff", target.body);
       const fresh = `# ${target.title}\n\n${block}\n`;
@@ -209,15 +255,22 @@ export class Project {
           plan.updatePath(target.path, withEol(replaceBlocks(target.current, new Map([[existing, block]])), detectEol(target.current)));
         }
       } else if (!existing && merge) {
-        plan.updatePath(target.path, withEol(`${target.current.trimEnd()}\n\n${block}\n`, detectEol(target.current)));
-      } else plan.skipped.push(target.path);
+        plan.updatePath(target.path, withEol(`${closeFence(target.current).trimEnd()}\n\n${block}\n`, detectEol(target.current)));
+      } else {
+        plan.skipped.push(target.path);
+        if (existing) edited.push(target.path);
+      }
     }
-    return plan.save(null, dryRun);
+    return { ...(await plan.save(null, dryRun)), edited };
   }
 
-  async handoffState(): Promise<{ agents: boolean; handoff: boolean }> {
-    const [agents, handoff] = await this.handoffTargets(this.namedContext(), this.audit());
-    return { agents: agents!.current !== null, handoff: handoff!.current !== null };
+  /** "plan" when the file holds the project plan, "other" when it holds only other text. */
+  async handoffState(): Promise<{ agents: HandoffState; handoff: HandoffState }> {
+    const [agents, handoff] = (await this.handoffTargets(this.namedContext(), this.audit())).map(({ current }): HandoffState => {
+      if (current === null) return "none";
+      return findBlocks(current).some((block) => block.name === "handoff") ? "plan" : "other";
+    });
+    return { agents: agents!, handoff: handoff! };
   }
 
   private namedContext(): ProjectContext {
@@ -238,7 +291,7 @@ export class Project {
     };
     return [
       { path: AGENTS_FILE, title: AGENTS_FILE, body: renderAgents(input), current: await readOptional(join(this.cwd, AGENTS_FILE)) },
-      { path: `${this.docsPath}/${HANDOFF_FILE}`, title: "AI Handoff", body: renderHandoff(input), current: this.files.get(HANDOFF_FILE) ?? null }
+      { path: this.path(HANDOFF_FILE), title: "AI Handoff", body: renderHandoff(input), current: this.files.get(HANDOFF_FILE) ?? null }
     ];
   }
 
@@ -252,11 +305,23 @@ export class Project {
     });
   }
 
+  /** @internal Keeps this object in step with the disk, so it can be used again. */
+  saved(files: Map<string, string>, changes: FileChange[], config: Pick<Config, "projectName" | "projectType"> | null): void {
+    for (const [name, content] of files) this.files.set(name, content);
+    for (const { path, content } of changes) {
+      if (path === CONFIG_FILE) this.rawConfig = content;
+      if (path === this.path(HANDOFF_FILE)) this.files.set(HANDOFF_FILE, content);
+    }
+    if (config) this.config = { ...this.config, ...config };
+  }
+
   /** @internal */
   configChanges(saved: Pick<Config, "projectName" | "projectType">): FileChange[] {
     return configChange({ ...this.config, ...saved }, this.rawConfig);
   }
 }
+
+export type HandoffState = "none" | "other" | "plan";
 
 export interface SyncReport {
   updated: { file: string; blocks: string[] }[];
@@ -265,6 +330,8 @@ export interface SyncReport {
   notes: { file: string; text: string }[];
   settled: string[];
   missing: string[];
+  /** Documents without markers, such as those from v0.2. Sync cannot update them. */
+  unmanaged: string[];
 }
 
 /** Collects changes in memory. Nothing touches the disk before save(). */
@@ -280,7 +347,7 @@ class Plan {
   }
 
   write(name: string, content: string, force: boolean | undefined): void {
-    const path = `${this.project.docsPath}/${name}`;
+    const path = this.project.path(name);
     const current = this.files.get(name);
     if (current !== undefined && !force) {
       this.skipped.push(path);
@@ -293,7 +360,7 @@ class Plan {
 
   update(name: string, content: string): void {
     this.files.set(name, content);
-    this.updatePath(`${this.project.docsPath}/${name}`, content);
+    this.updatePath(this.project.path(name), content);
   }
 
   createPath(path: string, content: string): void {
@@ -311,6 +378,7 @@ class Plan {
   async save(config: Pick<Config, "projectName" | "projectType"> | null, dryRun = false): Promise<WriteResult> {
     const changes = [...this.changes, ...(config ? this.project.configChanges(config) : [])];
     const { backup } = dryRun ? { backup: null } : await applyChanges(this.project.cwd, changes);
+    if (!dryRun) this.project.saved(this.files, changes, config);
     return { dryRun, changes, skipped: this.skipped, backup };
   }
 }

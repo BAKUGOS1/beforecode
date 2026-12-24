@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { CONFIG_FILE, insideProject, readOptional, type FileChange } from "./files.js";
 
-export { CONFIG_FILE };
 export const CONFIG_SCHEMA = 1;
 
 export interface Config {

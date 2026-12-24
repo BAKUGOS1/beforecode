@@ -1,5 +1,7 @@
 import type { Registry, TemplateSpec } from "./pack.js";
-import { headingKey, isDividerRow, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
+import { contextGaps, type ProjectContext } from "./context.js";
+import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Section } from "./markdown.js";
+import { hasPlaceholder, withoutPlaceholders } from "./placeholder.js";
 import { parseQuestions, type Question } from "./questions.js";
 import { squash, words } from "./text.js";
 
@@ -16,6 +18,8 @@ export type SectionStatus = "done" | "partial" | "empty" | "missing";
 export interface SectionAudit {
   title: string;
   status: SectionStatus;
+  /** True when the text is meant to come from the project context through sync. */
+  fromContext: boolean;
 }
 
 export interface DocumentAudit {
@@ -38,6 +42,8 @@ export interface ProjectAudit {
   categories: Record<string, number>;
   questions: Question[];
   openQuestions: number;
+  /** Fields of the project context that are not decided yet. Empty without a context file. */
+  contextGaps: string[];
 }
 
 const POINTS: Record<SectionStatus, number> = { done: 1, partial: 0.5, empty: 0, missing: 0 };
@@ -53,60 +59,83 @@ export function findDocument(template: TemplateSpec, files: Iterable<string>): s
   return null;
 }
 
-export function auditDocument(content: string, template: TemplateSpec, boilerplate: string[] = []): SectionAudit[] {
-  const known = new Set([...template.content.split(/\r?\n/), ...boilerplate].map(squash).filter(Boolean));
-  const sections = parseOutline(content).sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
+export function auditDocument(content: string, template: TemplateSpec, boilerplate: (string | string[])[] = []): SectionAudit[] {
+  const known = new Set([...template.content.split(/\r?\n/), ...boilerplate.filter((item) => typeof item === "string")].map(comparable).filter(Boolean));
+  // Old templates had no comments, and the current ones always do. So "Admin, Manager, User, Guest"
+  // is sample text in an old file, but a real answer in a new one.
+  const isOld = !content.includes("<!--");
+  const groups = (isOld ? boilerplate : []).filter((item) => typeof item !== "string").map((group) => new Set(group.map(comparable)));
+  const outline = parseOutline(content);
+  const sections = outline.sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
+  // A document without any section is judged as a whole.
+  if (!outline.sections.length && !template.required.length) {
+    sections.push({ title: outline.title ?? template.title, level: 1, lines: outline.preamble });
+  }
+
   const present = new Set(sections.map((section) => headingKey(section.title)));
-  const audits: SectionAudit[] = sections.map((section) => ({ title: section.title, status: auditSection(section, known) }));
+  const audits: SectionAudit[] = sections.map((section) => {
+    const status = auditSection(section, known, groups);
+    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:/.test(line.text));
+    return { title: section.title, status, fromContext };
+  });
   for (const group of template.required) {
-    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing" });
+    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing", fromContext: false });
   }
   return audits;
 }
 
-function auditSection(section: Section, known: Set<string>): SectionStatus {
-  const lines = stripComments(section.lines);
-  const own: string[] = [];
-  let placeholder = false;
-  lines.forEach((line, index) => {
-    const text = squash(line.text);
-    if (!text || isStructure(line, lines[index + 1])) return;
-    if (!line.code && hasPlaceholder(text)) placeholder = true;
-    if (!known.has(text)) own.push(line.code ? text : withoutPlaceholders(text));
-  });
-
-  const text = own.join(" ");
-  if (/^\W*(?:n\/a|not applicable|not needed|none)\b/i.test(text)) return "done";
-  const count = words(text).length;
-  const letters = words(text).join("").length;
-  if (letters < 2) return "empty";
-  if (placeholder || (count < 3 && letters < 12)) return "partial";
-  return "done";
+/** The part of a line that a person can add to, so "- Login: TBD" and "- Login:" are the same. */
+function comparable(line: string): string {
+  return squash(ownText(line)).replace(/\s*\|\s*/g, "|");
 }
 
-function isStructure(line: Line, next: Line | undefined): boolean {
-  if (line.code) return /^\s*(?:`{3,}|~{3,})/.test(line.text);
-  if (/^ {0,3}#{1,6}(?:\s|$)/.test(line.text) || isDividerRow(line.text)) return true;
-  return splitRow(line.text) !== null && next !== undefined && isDividerRow(next.text);
-}
-
-// "TODO" only counts as a placeholder where a value should be, so "a TODO app" is real text.
-const PLACEHOLDER = /\b(?:TBD|tbd|FIXME)\b|\bTODO\b(?=\s*(?::|$|\|))/;
-
-function hasPlaceholder(text: string): boolean {
-  return PLACEHOLDER.test(maskCode(text));
-}
-
-function withoutPlaceholders(text: string): string {
+function ownText(line: string): string {
   // Row numbers and the default priority come from the template, not from the person.
-  return text
-    .replace(new RegExp(PLACEHOLDER, "g"), " ")
+  return withoutPlaceholders(squash(line))
     .replace(/\b(?:FR|NFR|BR|SR|TC|BP)-\d+\b/g, " ")
     .replace(/\|\s*Must\s*(?=\|)/g, "|");
 }
 
-function maskCode(text: string): string {
-  return text.replace(/`[^`]*`/g, " ");
+function auditSection(section: Section, known: Set<string>, groups: Set<string>[]): SectionStatus {
+  const lines = stripComments(section.lines);
+  const own: string[] = [];
+  const headings: string[] = [];
+  const written = new Set<string>();
+  let placeholder = false;
+  let statusColumn = -1;
+
+  lines.forEach((line, index) => {
+    if (!line.text.trim() || (line.code && /^\s*(?:`{3,}|~{3,})/.test(line.text)) || isDividerRow(line.text)) return;
+    const cells = line.code ? null : splitRow(line.text);
+    if (cells && lines[index + 1] && isDividerRow(lines[index + 1]!.text)) {
+      statusColumn = cells.findIndex((cell) => headingKey(cell) === "status");
+      return;
+    }
+    // In a Status column, TODO is a real status and not a gap in the plan.
+    const text = cells && /^todo$/i.test(cells[statusColumn] ?? "") ? `| ${cells.filter((_, column) => column !== statusColumn).join(" | ")} |` : line.text;
+    const key = comparable(text);
+    if (key) written.add(key);
+    const heading = parseHeading(line);
+    if (heading) {
+      if (!known.has(key)) headings.push(heading.title);
+      return;
+    }
+    if (!line.code && hasPlaceholder(squash(text))) placeholder = true;
+    if (!known.has(key)) own.push(line.code ? text : ownText(text));
+  });
+
+  if (groups.some((group) => group.size === written.size && [...group].every((line) => written.has(line)))) return "empty";
+  const text = own.join(" ");
+  if (!placeholder && /^\W*(?:n\/a|not applicable|not needed|none)\b/i.test(text)) return "done";
+  const letters = words(text).join("").length;
+  if (letters < 2) return headings.length ? "partial" : "empty";
+
+  // Chinese and Japanese have no spaces between words, so fewer letters make a full sentence.
+  const enough = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 6 : 12;
+  // A value from the context is a direct answer, so "owners" is complete there.
+  const isAnswer = section.lines.some((line) => /<!--\s*beforecode:(?!features-table)/.test(line.text));
+  if (placeholder || (!isAnswer && words(text).length < 3 && letters < enough)) return "partial";
+  return "done";
 }
 
 function average(values: number[]): number {
@@ -124,10 +153,12 @@ export interface AuditInput {
   /** Documentation files: name to content. */
   files: Map<string, string>;
   questionsFile: string;
+  /** Null when the project has no context file. */
+  context: ProjectContext | null;
 }
 
 /** The only place where readiness is decided. check, score, doctor and handoff all use it. */
-export function auditProject({ registry, type, files, questionsFile }: AuditInput): ProjectAudit {
+export function auditProject({ registry, type, files, questionsFile, context }: AuditInput): ProjectAudit {
   const spec = registry.type(type);
   const raw = new Map<DocumentAudit, number>();
   for (const template of registry.templates.values()) {
@@ -159,15 +190,17 @@ export function auditProject({ registry, type, files, questionsFile }: AuditInpu
   const questions = parseQuestions(files.get(questionsFile) ?? "");
   const openQuestions = questions.filter((question) => !question.answered).length;
 
+  const gaps = context ? contextGaps(context) : [];
   return {
-    type,
+    type: spec.name,
     label: spec.label,
     score,
-    ready: score >= READY_SCORE && !missing.length && !openQuestions,
+    ready: score >= READY_SCORE && !missing.length && !openQuestions && !gaps.length,
     documents,
     missing,
     categories,
     questions,
-    openQuestions
+    openQuestions,
+    contextGaps: gaps
   };
 }

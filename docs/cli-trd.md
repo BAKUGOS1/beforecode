@@ -2,61 +2,48 @@
 
 ## Overview
 
-The CLI is a zero-dependency Node.js tool that copies BeforeCode templates into a project and checks documentation readiness.
+BeforeCode is a TypeScript engine with a small command line on top. It has no runtime dependencies. TypeScript is needed only to build it.
 
-## Runtime
+## Layers
 
-- Node.js 18+
-- ECMAScript modules
-- Built-in filesystem APIs
-- Node built-in test runner
+| Folder | Job | May use |
+|---|---|---|
+| `src/core/` | Rules: Markdown, context, templates, scoring, sync, handoff | Nothing from Node, so it also runs in a browser |
+| `src/workspace/` | Files, settings, packs, backups | `core` |
+| `src/cli/` | Options, questions, printed text | `core`, `workspace` |
+| `templates/` | The built-in pack: `pack.json` and Markdown | No code |
 
-## Entry Point
+A test fails when `src/core/` imports from Node or from another layer.
 
-```text
-bin/beforecode.js
+## Rules that keep it honest
+
+- Readiness is decided in one place, `auditProject()` in `src/core/audit.ts`.
+- Files are written in one place, `applyChanges()` in `src/workspace/files.ts`. It checks the path, saves a backup, then swaps the file in.
+- A command returns text and data. Only `src/cli/main.ts` prints them, so `--json` works everywhere.
+
+## How to extend it
+
+- **New project type or document:** edit `templates/pack.json`, or make a [template pack](template-packs.md).
+- **New command:** add one file in `src/cli/commands/` and list it in `index.ts`. The help follows on its own.
+- **Another interface:** import the engine.
+
+```js
+import { Project } from "beforecode";
+
+const project = await Project.open({ cwd: process.cwd() });
+console.log(project.audit().score);
 ```
 
-## Source Layout
+## Settings file
 
-```text
-src/cli.js
-src/commands/
-src/core/
-src/data/
-src/args.js
-src/fs-utils.js
-src/paths.js
-```
+`.beforecoderc.json` has a `schema` number. Files from version 0.2 are read as they are and upgraded on the next write. Unknown keys are kept.
 
-## Commands
-
-- `init` generates a docs set
-- `add` copies one template
-- `check` checks required docs
-- `score` shows readiness score
-- `handoff` creates AI handoff files
-- `list` shows supported options
-
-## Safety Rules
-
-- Do not overwrite files by default
-- Use `--force` to replace existing files
-- Use `--dry-run` to preview changes
-- Generate `.beforecoderc.json` for future checks
-
-## Test Strategy
-
-Use Node's built-in test runner.
+## Tests
 
 ```bash
+npm ci
 npm test
+npm run verify:package
 ```
 
-## Future Scope
-
-- Interactive prompts
-- Template variables beyond basic fields
-- Section-level scoring
-- Traceability scoring
-- npm publishing workflow
+`verify:package` packs BeforeCode, installs it in an empty project and uses it like a new user. GitHub Actions runs both on Linux, Windows and macOS with Node 20 and 24.

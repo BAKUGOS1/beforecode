@@ -7,8 +7,8 @@ Rules:
 - Keep package name as `beforecode`.
 - Preserve the existing template library.
 - Do not remove docs, examples, checklists, prompts, or assets.
-- Verify Node.js 18+ compatibility.
-- Run `npm test`.
+- Verify Node.js 20+ compatibility.
+- Run `npm ci` and `npm test`, then `npm run build`.
 - Run CLI smoke tests:
 
   - `node ./bin/beforecode.js help`

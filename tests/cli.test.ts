@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it as test } from "node:test";
+import { Project } from "../src/index.js";
+import { emptyContext } from "../src/core/context.js";
+import { applyChanges } from "../src/workspace/files.js";
 import { Sandbox } from "./helpers.js";
 
 const EXAMPLE = ["start", "--name", "Client Portal", "--type", "saas", "--idea", "Portal for service businesses", "--features", "login, messages"];
@@ -35,15 +38,10 @@ describe("command line", { concurrency: 8 }, () => {
   test("a finished plan is ready, and one open question is enough to change that", () =>
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "A tiny notes app for students");
-      for (const name of await box.list("docs")) {
-        if (name === "00-project-context.md") continue;
-        const text = await box.read(`docs/${name}`);
-        await box.write(`docs/${name}`, text.replaceAll("[ ]", "[x]").replaceAll("TBD", "decided and written down"));
-      }
+      await box.finish();
       const done = await box.json("doctor");
       assert.deepEqual([done.score, done.ready], [100, true]);
-      await box.edit("docs/01-open-questions.md", "[x]", "[ ]");
-      await box.edit("docs/01-open-questions.md", /Answer: .*/, "Answer: TBD");
+      await box.edit("docs/01-open-questions.md", /\[ \](.*metric.*\n  - Answer:).*/, "[ ] What is the main metric?\n  - Answer: TBD");
       assert.equal((await box.json("doctor")).ready, false);
     }));
 
@@ -73,7 +71,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.edit("docs/05-prd.md", "- TBD", "- My own goal for this product");
       await box.edit("docs/00-project-context.md", "## Problem\n\nTBD", "## Problem\n\nClients lose track of work");
       await box.edit("docs/00-project-context.md", "- messages", "- messages\n- invoices");
-      assert.match(await box.ok("doctor"), /Run beforecode sync/);
+      assert.match(await box.ok("doctor"), /run beforecode sync/i);
 
       const preview = await box.json("sync", "--dry-run");
       assert.ok(preview.changes.length > 0);
@@ -136,6 +134,9 @@ describe("command line", { concurrency: 8 }, () => {
       assert.equal(stopped.code, 1);
       assert.match(stopped.err, /Nothing was written/);
       assert.deepEqual(await box.list(), []);
+      const typed = await box.answer(["Demo", "Habits", "", "", "web app", "Mobile app", "", "", "", "", ""], "start", "--dry-run");
+      assert.match(typed.out, /"web app" is not in the list/);
+      assert.match(typed.out, /Type: Mobile app\n/);
       const done = await box.answer(["Demo", "Android habit tracker", "students", "", "", "streaks, reminders", "", "", "", ""], "start");
       assert.equal(done.code, 0, done.err);
       assert.match(done.out, /Mobile app \(guessed from "android"/);
@@ -213,8 +214,13 @@ describe("command line", { concurrency: 8 }, () => {
         await rm(join(box.cwd, ".beforecoderc.json"));
         await symlink(outside, join(box.cwd, "docs"), "junction");
         assert.match((await box.run("init")).err, /outside the project/);
-        assert.deepEqual(await box.list(outside), []);
-        assert.deepEqual(await box.list("docs"), []);
+        assert.deepEqual(await readdir(outside), []);
+        await rm(join(box.cwd, "docs"), { recursive: true });
+        await symlink(join(outside, "missing"), join(box.cwd, ".beforecode"), "junction");
+        await box.write("docs/prd.md", "x");
+        assert.match((await box.run("add", "prd", "--force")).err, /outside the project/);
+        assert.deepEqual(await readdir(outside), []);
+        assert.equal(await box.read("docs/prd.md"), "x");
       });
     } finally {
       await rm(outside, { recursive: true, force: true });
@@ -262,5 +268,218 @@ describe("command line", { concurrency: 8 }, () => {
         assert.equal(await box.ok("help", name), await box.ok(name, "-h"));
       }
       assert.match(await box.ok("--version"), /^beforecode \d+\.\d+\.\d+/);
+    }));
+
+  test("a plan is not ready while the context has gaps, and doctor points to that file", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Notes app");
+      for (const name of (await box.list("docs")).slice(1)) {
+        await box.write(`docs/${name}`, (await box.read(`docs/${name}`)).replaceAll("TBD", "decided and written down"));
+      }
+      const doctor = await box.json("doctor");
+      assert.deepEqual([doctor.score, doctor.ready, doctor.contextGaps], [100, false, ["Problem", "Target Users", "MVP Features"]]);
+      assert.match(doctor.nextSteps[0], /Fill in Problem, Target Users, MVP Features in docs\/00-project-context\.md/);
+    }));
+
+  test("between 90 and 100 the plan is ready, but the message stays honest", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Notes app");
+      await box.finish();
+      await box.edit("docs/06-qa-test-plan.md", /## Exit Criteria[\s\S]*/, "## Exit Criteria\n\nTBD\n");
+      const result = await box.json("check");
+      assert.ok(result.ready && result.score >= 90 && result.score < 100, String(result.score));
+      assert.match(await box.ok("check"), /1 section is still unfinished/);
+    }));
+
+  test("optional documents do not change the score", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Notes app");
+      const { score } = await box.json("check");
+      await box.ok("add", "decision-record");
+      assert.equal((await box.json("check")).score, score);
+      await box.finish();
+      await rm(join(box.cwd, "docs", "06-qa-test-plan.md"));
+      assert.equal((await box.json("check")).ready, false);
+    }));
+
+  test("the score is rounded down", () =>
+    Sandbox.use(async (box) => {
+      await box.write("docs/project-brief.md", "# B\n\n## Goals\n\nReach one hundred clinics\n");
+      assert.equal((await box.json("check", "--type", "small")).documents[0].score, 14);
+    }));
+
+  test("the project type in the context wins everywhere", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--type", "small", "--idea", "Notes app");
+      await box.edit("docs/00-project-context.md", "\nsmall\n", "\nSaaS\n");
+      const doctor = await box.json("doctor");
+      assert.deepEqual([doctor.type, doctor.missing.length > 0], ["saas", true]);
+      assert.ok(doctor.outdated.includes(".beforecoderc.json"));
+      await box.ok("init");
+      assert.deepEqual((await box.json("check")).missing, []);
+      await box.edit("docs/00-project-context.md", "\nSaaS\n", "\nweb thing\n");
+      assert.match(await box.ok("doctor"), /Fix the Project Type/);
+      assert.doesNotMatch(await box.ok("doctor"), /Run beforecode sync/);
+    }));
+
+  test("init and add never replace a document without --force", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("init", "--type", "small");
+      await box.write("docs/02-prd.md", "my own document");
+      await box.ok("init");
+      await box.ok("add", "prd");
+      assert.equal(await box.read("docs/02-prd.md"), "my own document");
+      await box.ok("add", "prd", "--force");
+      assert.notEqual(await box.read("docs/02-prd.md"), "my own document");
+    }));
+
+  test("an edited plan inside AGENTS.md survives handoff and sync", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.ok("handoff");
+      await box.edit("AGENTS.md", "### Rules", "### My rules\n\nAsk Mohit first.\n\n### Rules");
+      await box.edit("docs/00-project-context.md", "- messages", "- invoices");
+      assert.match(await box.ok("sync"), /AGENTS\.md: handoff/);
+      assert.match(await box.ok("handoff", "--merge"), /you edited the plan inside it/);
+      assert.match(await box.read("AGENTS.md"), /Ask Mohit first\./);
+    }));
+
+  test("handoff finds its own block again after an unclosed code fence", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.write("AGENTS.md", "# Rules\n\n```sh\nnpm test\n");
+      assert.match(await box.ok("doctor"), /handoff --merge/);
+      await box.ok("handoff", "--merge");
+      await box.ok("handoff", "--merge");
+      assert.equal((await box.read("AGENTS.md")).match(/## Project plan/g)!.length, 1);
+      assert.doesNotMatch(await box.ok("doctor"), /beforecode handoff/);
+    }));
+
+  test("answers reach the AI agent as decisions", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.edit("docs/01-open-questions.md", /(metric.*\n  - Answer:) TBD/, "metric for v1? <!-- question:metric -->\n  - Answer: 50 paying clinics");
+      await box.ok("handoff");
+      assert.match(await box.read("AGENTS.md"), /### Decisions\n\n- .*metric.* \*\*50 paying clinics\*\*/);
+    }));
+
+  test("sync says when it cannot update a document", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.write("docs/05-prd.md", "# PRD\n\n## Goals\n\nMine\n");
+      const output = await box.ok("sync");
+      assert.match(output, /cannot update these documents[\s\S]*docs\/05-prd\.md/);
+      assert.doesNotMatch(output, /already up to date/);
+    }));
+
+  test("text that is not UTF-8 is never damaged", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      const path = join(box.cwd, "docs", "05-prd.md");
+      const bytes = Buffer.concat([await readFile(path), Buffer.from([0xe9, 0x0a])]);
+      await writeFile(path, bytes);
+      await box.edit("docs/00-project-context.md", "- messages", "- invoices");
+      const context = await box.read("docs/03-project-brief.md");
+      assert.match((await box.run("sync")).err, /docs\/05-prd\.md is not saved as UTF-8/);
+      assert.deepEqual(await readFile(path), bytes);
+      assert.equal(await box.read("docs/03-project-brief.md"), context);
+      assert.equal((await box.run("check")).code, 0);
+
+      await writeFile(join(box.cwd, "idea.md"), Buffer.from("\uFEFF# LeadDesk\n\nTracks leads", "utf16le"));
+      assert.equal((await box.json("start", "--from", "idea.md", "--force", "--dry-run")).context.projectName, "LeadDesk");
+      await writeFile(join(box.cwd, "idea.md"), Buffer.from([0x43, 0xe9, 0x20, 0x61]));
+      assert.match((await box.run("start", "--from", "idea.md", "--force")).err, /not saved as UTF-8/);
+    }));
+
+  test("when one file cannot be written, nothing changes", () =>
+    Sandbox.use(async (box) => {
+      await box.write("a.md", "old a");
+      await mkdir(join(box.cwd, "folder", "b.md", "x"), { recursive: true });
+      await box.write("folder/taken", "file");
+      const changes = [
+        { path: "new.md", content: "new", action: "create" as const },
+        { path: "a.md", content: "new a", action: "update" as const },
+        { path: "folder/taken/c.md", content: "c", action: "create" as const }
+      ];
+      await assert.rejects(applyChanges(box.cwd, changes));
+      assert.equal(await box.read("a.md"), "old a");
+      assert.deepEqual((await box.list()).filter((name) => /new|tmp/.test(name)), []);
+      await assert.rejects(applyChanges(box.cwd, [changes[0]!, { path: "a.md", content: "x", action: "create" }]), /a\.md already exists/);
+      assert.equal((await box.list()).includes("new.md"), false);
+    }));
+
+  test("a read-only document stops the run and everything is put back", { skip: process.platform !== "win32" && "only Windows refuses to replace a read-only file" }, () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.edit("docs/00-project-context.md", "- messages", "- invoices");
+      const brief = await box.read("docs/03-project-brief.md");
+      await chmod(join(box.cwd, "docs", "05-prd.md"), 0o444);
+      const { err } = await box.run("sync");
+      await chmod(join(box.cwd, "docs", "05-prd.md"), 0o666);
+      assert.match(err, /Could not write docs\/05-prd\.md[\s\S]*All files are as they were before/);
+      assert.equal(await box.read("docs/03-project-brief.md"), brief);
+    }));
+
+  test("file names may differ in capital letters", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await rename(join(box.cwd, "docs", "00-project-context.md"), join(box.cwd, "docs", "00-Project-Context.md"));
+      await rename(join(box.cwd, "docs", "01-open-questions.md"), join(box.cwd, "docs", "01-Open-Questions.md"));
+      assert.match((await box.run("start", "--idea", "x")).err, /already has a context: docs\/00-Project-Context\.md/);
+      assert.ok((await box.json("doctor")).openQuestions > 0);
+      await box.edit("docs/00-Project-Context.md", "## Problem\n\nTBD", "## Problem\n\nLost work");
+      await box.ok("sync");
+      assert.match(await box.read("docs/01-Open-Questions.md"), /\[x\]/);
+    }));
+
+  test("packs from a network path are refused", () =>
+    Sandbox.use(async (box) => {
+      for (const path of ["\\\\server\\share\\pack", "//server/share/pack"]) {
+        await box.write(".beforecoderc.json", JSON.stringify({ packs: [path] }));
+        assert.match((await box.run("check")).err, /network path/);
+      }
+    }));
+
+  test("the advice for a new pack works in an existing plan", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.ok("pack", "new", "./packs/health");
+      const refused = await box.run("init", "--pack", "./packs/health", "--type", "health");
+      assert.match(refused.err, /run beforecode init --pack \.\/packs\/health/);
+      await box.edit("docs/00-project-context.md", "\nsaas\n", "\nhealth\n");
+      await box.ok("init", "--pack", "./packs/health");
+      assert.equal((await box.json("check")).type, "health");
+    }));
+
+  test("an idea file may describe the type in its own words", () =>
+    Sandbox.use(async (box) => {
+      await box.write("idea.md", "Track visits\n\n## Type\n\nWeb tool for clinics\n");
+      const { context } = await box.json("start", "--from", "idea.md", "--dry-run");
+      assert.equal(context.projectType, "small");
+      assert.match(context.idea, /Web tool for clinics/);
+    }));
+
+  test("the library can do several things in a row with one project", () =>
+    Sandbox.use(async (box) => {
+      const project = await Project.open({ cwd: box.cwd });
+      assert.equal(project.audit().missing.length, 4);
+      await project.start({ ...emptyContext(), projectName: "Demo", idea: "Notes app", features: ["Search"] });
+      assert.deepEqual(project.audit().missing, []);
+      await project.handoff();
+      assert.match(await box.read("AGENTS.md"), /\*\*Project:\*\* Demo[\s\S]*- Search/);
+      assert.equal((await project.sync()).changes.length, 0);
+      const reopened = await Project.open({ cwd: box.cwd });
+      assert.deepEqual(reopened.audit(), project.audit());
+    }));
+
+  test("following the doctor step by step reaches ready", () =>
+    Sandbox.use(async (box) => {
+      await box.ok(...EXAMPLE);
+      await box.edit("docs/00-project-context.md", "## Problem\n\nTBD", "## Problem\n\nClients lose track of work");
+      await box.edit("docs/00-project-context.md", "## Target Users\n\n- TBD", "## Target Users\n\n- owners");
+      await box.finish();
+      await box.ok("handoff");
+      const doctor = await box.json("doctor");
+      assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["Nothing. The plan is ready to build."]]);
     }));
 });

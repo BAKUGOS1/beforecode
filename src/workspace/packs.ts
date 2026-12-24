@@ -28,6 +28,10 @@ export async function loadPack(folder: string, label = folder): Promise<Pack> {
 
 /** "./packs/health" is a folder. "beforecode-pack-health" is an installed npm package. */
 export async function resolvePack(cwd: string, reference: string): Promise<string> {
+  // A project from the internet must not make Windows open a connection to a network share.
+  if (/^[\\/]{2}/.test(reference)) {
+    throw new BeforeCodeError("PACK_NOT_FOUND", `Packs cannot be loaded from a network path: ${reference}`, "Copy the pack into the project and use a path that starts with ./");
+  }
   if (/^\.{1,2}(?:[\\/]|$)/.test(reference) || isAbsolute(reference)) return resolve(cwd, reference);
   if (!/^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i.test(reference)) {
     throw new BeforeCodeError("PACK_NOT_FOUND", `"${reference}" is not a pack folder or package name.`, "Start folder paths with ./");
@@ -54,7 +58,7 @@ export async function loadRegistry(cwd: string, references: string[]): Promise<R
 }
 
 /** Creates a small working pack that a person can edit. */
-export async function createPack(cwd: string, folder: string): Promise<string[]> {
+export async function createPack(cwd: string, folder: string): Promise<{ files: string[]; type: string }> {
   const target = resolve(cwd, folder);
   const name = toPosix(target).split("/").pop()!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "my-pack";
   const manifest = {
@@ -78,5 +82,5 @@ export async function createPack(cwd: string, folder: string): Promise<string[]>
     throw new BeforeCodeError("FILE_EXISTS", `${folder} already contains a pack.`);
   }
   await applyChanges(cwd, changes);
-  return changes.map((change) => change.path);
+  return { files: changes.map((change) => change.path), type: name };
 }

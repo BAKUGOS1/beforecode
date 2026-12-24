@@ -44,10 +44,16 @@ export function writeData(result: WriteResult): Record<string, unknown> {
 }
 
 export function verdict(audit: ProjectAudit): string {
-  if (audit.ready) return "Ready: every document is filled in and no question is open.";
+  const unfinished = countSections(audit, "partial", "empty", "missing");
+  if (audit.ready) {
+    return unfinished
+      ? `Ready to start: no question is open, but ${plural(unfinished, "section")} ${unfinished === 1 ? "is" : "are"} still unfinished.`
+      : "Ready: every document is filled in and no question is open.";
+  }
   const reasons = [
+    ...(audit.contextGaps.length ? [`${audit.contextGaps.join(", ")} not decided in the project context`] : []),
     ...(audit.missing.length ? [plural(audit.missing.length, "missing document")] : []),
-    ...(audit.score < READY_SCORE ? [plural(countSections(audit, "partial", "empty", "missing"), "unfinished section")] : []),
+    ...(audit.score < READY_SCORE ? [plural(unfinished, "unfinished section")] : []),
     ...(audit.openQuestions ? [plural(audit.openQuestions, "open question")] : [])
   ];
   return `Not ready yet: ${reasons.join(", ")}.`;

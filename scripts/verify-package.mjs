@@ -9,7 +9,13 @@ const project = mkdtempSync(join(tmpdir(), "beforecode-package-"));
 // npm is a script on Windows, so run its JavaScript with Node instead of going through a shell.
 const npmCli = process.env.npm_execpath;
 if (!npmCli) throw new Error("Run this with: npm run verify:package");
-const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], {
+  cwd,
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "inherit"],
+  // "npm publish --dry-run" passes this on, and then no package would be written here.
+  env: { ...process.env, npm_config_dry_run: "false" }
+});
 
 try {
   const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--ignore-scripts", "--pack-destination", project], root));

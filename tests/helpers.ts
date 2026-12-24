@@ -84,6 +84,15 @@ export class Sandbox {
     await this.write(path, after);
   }
 
+  /** Fills every document and answers every question. */
+  async finish(): Promise<void> {
+    for (const name of await this.list("docs")) {
+      const text = await this.read(`docs/${name}`);
+      await this.write(`docs/${name}`, text.replaceAll("TBD", "decided and written down"));
+    }
+    await this.ok("sync");
+  }
+
   async list(path = "."): Promise<string[]> {
     return (await readdir(join(this.cwd, path)).catch(() => [])).sort();
   }

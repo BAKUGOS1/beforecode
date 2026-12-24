@@ -17,11 +17,11 @@ export const pack: Command = {
       throw new BeforeCodeError("USAGE", "Say what to do and with which folder.", "Example: beforecode pack new ./packs/health");
     }
     if (action === "new") {
-      const files = await createPack(io.cwd, folder);
+      const { files, type } = await createPack(io.cwd, folder);
       const reference = `./${files[0]!.replace(/\/pack\.json$/, "")}`;
       return {
-        text: [...files.map((file) => `Created ${file}`), "", `Edit it, then run beforecode pack check ${reference}`, `Use it with beforecode start --pack ${reference}`],
-        data: { created: files }
+        text: [...files.map((file) => `Created ${file}`), "", `Edit it, then run beforecode pack check ${reference}`, `New plan: beforecode start --pack ${reference} --type ${type}`, `Existing plan: set Project Type to "${type}" in 00-project-context.md, then run beforecode init --pack ${reference}`],
+        data: { created: files, type }
       };
     }
 

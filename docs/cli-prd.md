@@ -21,12 +21,16 @@ Make BeforeCode usable without manual copying from GitHub.
 
 | Command | Purpose |
 |---|---|
-| `beforecode init --type saas` | Generate a documentation set for a project type |
-| `beforecode add prd` | Add one template to the project |
-| `beforecode check --type saas` | Check required docs for a project type |
-| `beforecode score --type saas` | Show readiness score |
+| `beforecode start` | Capture the context and generate the documents |
+| `beforecode sync` | Carry context changes into the documents |
+| `beforecode doctor` | Show what is left to do |
+| `beforecode check` | Check required docs for a project type |
+| `beforecode score` | Show readiness by area |
 | `beforecode handoff` | Generate AI handoff files |
-| `beforecode list` | Show supported project types and templates |
+| `beforecode init --type saas` | Generate a documentation set without an interview |
+| `beforecode add prd` | Add one template to the project |
+| `beforecode list` | Show project types, templates and packs |
+| `beforecode pack` | Create or check a template pack |
 
 ## Supported Project Types
 
@@ -41,11 +45,12 @@ Make BeforeCode usable without manual copying from GitHub.
 
 ## Success Criteria
 
-- CLI can run with Node 18 or later
+- CLI can run with Node 20 or later
 - CLI can generate docs into a local `docs/` folder
 - CLI does not overwrite files unless `--force` is used
 - CLI supports `--dry-run`
 - CLI creates `.beforecoderc.json`
+- CLI scores sections by content, not by file name
 - CLI can check missing docs
 - CLI can generate a basic AI handoff package
 - CLI can run tests with Node built-in test runner
@@ -56,5 +61,4 @@ Make BeforeCode usable without manual copying from GitHub.
 - No web UI
 - No remote API
 - No AI generation inside CLI
-- No npm publishing automation yet
-- No TypeScript build step yet
+- No code from template packs is run

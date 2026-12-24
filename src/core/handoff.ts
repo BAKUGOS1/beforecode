@@ -1,5 +1,6 @@
 import type { ProjectAudit } from "./audit.js";
-import { formatList, formatText, isUnknown, type ProjectContext } from "./context.js";
+import { formatList, formatText, type ProjectContext } from "./context.js";
+import { isUnknown } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings } from "./markdown.js";
 
@@ -35,6 +36,11 @@ function openQuestions({ audit }: HandoffInput): string {
     : "None recorded.";
 }
 
+function decisions({ audit }: HandoffInput): string[] {
+  const answered = audit.questions.filter((question) => question.answer);
+  return answered.length ? ["### Decisions", answered.map(({ text, answer }) => `- ${neutralize(text)} **${neutralize(answer!)}**`).join("\n")] : [];
+}
+
 function readingOrder(input: HandoffInput): string {
   const files = [
     ...(input.hasContext ? [`\`${input.docsPath}/${input.contextFile}\`: the source of truth`] : []),
@@ -49,6 +55,7 @@ export function renderAgents(input: HandoffInput): string {
   return [
     "## Project plan",
     facts(input),
+    ...decisions(input),
     "### Open questions", openQuestions(input),
     "### Read before you change code", readingOrder(input),
     "### Rules",
@@ -64,7 +71,8 @@ export function renderAgents(input: HandoffInput): string {
 
 /** docs/ai-handoff.md: how finished each document was when the handoff was written. */
 export function renderHandoff(input: HandoffInput): string {
-  const gaps = input.audit.documents.flatMap((doc) => {
+  const context = input.audit.contextGaps.map((field) => `- **Project context** (\`${input.contextFile}\`): ${field}`);
+  const gaps = input.audit.documents.filter((doc) => doc.required).flatMap((doc) => {
     if (!doc.file) return [`- **${doc.title}**: the document does not exist yet`];
     const open = doc.sections.filter((section) => section.status !== "done").map((section) => neutralize(section.title));
     return open.length ? [`- **${doc.title}** (\`${doc.file}\`): ${open.join(", ")}`] : [];
@@ -73,7 +81,7 @@ export function renderHandoff(input: HandoffInput): string {
     `**Project:** ${neutralize(input.context.projectName)} (${input.audit.label})`,
     `**Plan complete:** ${input.audit.score}% when this was written. Run \`npx beforecode doctor\` for the current state.`,
     "## Unfinished sections",
-    gaps.length ? `Treat these as undecided:\n\n${gaps.join("\n")}` : "None. Every section has content.",
+    context.length + gaps.length ? `Treat these as undecided:\n\n${[...context, ...gaps].join("\n")}` : "None. Every section has content.",
     "## Open questions", openQuestions(input),
     "## Reading order", readingOrder(input)
   ].join("\n\n");

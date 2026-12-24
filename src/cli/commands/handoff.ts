@@ -23,7 +23,13 @@ export const handoff: Command = {
       dryRun: flag(input.values, "dry-run")
     });
     const lines = writeReport({ ...result, skipped: [] });
-    for (const path of result.skipped) lines.push(`Kept ${path}: it has your own text. Use --merge to add the plan to it, or --force to replace it.`);
-    return { text: lines.length ? lines : ["The handoff is already up to date."], data: writeData(result) };
+    for (const path of result.skipped) {
+      lines.push(
+        result.edited.includes(path)
+          ? `Kept ${path}: you edited the plan inside it. Move your lines below the end marker, delete the text between the markers, and run handoff again.`
+          : `Kept ${path}: it has your own text. Use --merge to add the plan at the end, or --force to replace the file.`
+      );
+    }
+    return { text: lines.length ? lines : ["The handoff is already up to date."], data: { ...writeData(result), edited: result.edited } };
   }
 };

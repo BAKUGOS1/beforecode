@@ -11,6 +11,7 @@ import { parseQuestions, renderQuestionsDocument, settleQuestions } from "../src
 import { renderTemplate, syncDocument } from "../src/core/template.js";
 import { auditDocument, findDocument } from "../src/core/audit.js";
 import { closest } from "../src/core/text.js";
+import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
 import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
 import { loadRegistry } from "../src/workspace/packs.js";
 
@@ -48,8 +49,18 @@ test("headings inside code blocks are not sections", () => {
 
 test("lists keep commas inside bullets and ignore placeholders", () => {
   assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard"]);
-  assert.deepEqual(parseList("- Book a slot, with OTP\n  and reminder\n* Calendar\n- TBD"), ["Book a slot, with OTP and reminder", "Calendar"]);
-  assert.deepEqual(parseList("1. One\n2) Two\n- [x] Three"), ["One", "Two", "Three"]);
+  assert.deepEqual(parseList("maps (Google, OSM), chat, and calls"), ["maps (Google, OSM)", "chat", "calls"]);
+  const read = (body: string) => parseIdeaDocument(`Intro\n\n## Features\n\n${body}\n`);
+  assert.deepEqual(read("- Book a slot, with OTP\n  and reminder\n* Calendar\n- TBD").features, ["Book a slot, with OTP and reminder", "Calendar"]);
+  assert.deepEqual(read("1. One\n2) Two\n- [x] Three").features, ["One", "Two", "Three"]);
+  assert.deepEqual(read("- Orders:\n  - create\n  - approve\n- Export").features, ["Orders: create; approve", "Export"]);
+  assert.deepEqual(read("| ID | Feature |\n|---|---|\n| 1 | Login |\n| 2 | Reports |").features, ["Login", "Reports"]);
+  assert.deepEqual(read("Next.js, Postgres").features, ["Next.js", "Postgres"]);
+  assert.deepEqual(read("Staff log in, see today's jobs, and close them. Owners get a report.").features.length, 1);
+  const lead = read("For the first version we need:\n\n- Login");
+  assert.deepEqual([lead.features, /we need:/.test(lead.idea)], [["Login"], true]);
+  const headings = read("### Login\n\nWith a phone code.\n\n### Reports");
+  assert.deepEqual([headings.features, /With a phone code/.test(headings.idea)], [["Login", "Reports"], true]);
 });
 
 test("the context file survives a round trip, even with difficult text", () => {
@@ -76,7 +87,40 @@ test("an idea file fills the fields it names and keeps the rest", () => {
   assert.deepEqual(parsed.users, ["sales"]);
   assert.match(parsed.idea, /A CRM\.\n\n## Pricing\n\nFree/);
   assert.equal(parseIdeaDocument("# My idea\n\nText").projectName, "");
+  assert.match(parseIdeaDocument("Text\n\n## Works offline\n\n## Notes\n\nx").idea, /## Works offline/);
+  assert.match(parseIdeaDocument(`# ${"long title ".repeat(10)}\n\n## Notes\n\nx`).idea, /long title/);
   assert.equal(demoteHeadings("# A\n\n## B", 3), "### A\n\n#### B");
+});
+
+test("an extra section cannot replace an official field of the context", () => {
+  const saved = renderContextDocument(context({ idea: "The real idea" })).replace("## Project Name", "## Summary\n\nMet the client on Monday\n\n## Project Name");
+  assert.equal(parseContextDocument(saved).idea, "The real idea");
+});
+
+test("comments are ignored, but not when they are inside inline code", () => {
+  const read = (idea: string) => parseContextDocument(`# C\n\n## Raw Idea\n\n${idea}\n`).idea;
+  assert.equal(read("A linter for `<!--` in files"), "A linter for `<!--` in files");
+  assert.equal(read("One <!-- hidden\nstill hidden --> two"), "One \n two");
+  assert.equal(read("A stray ` and <!-- hidden --> text"), "A stray ` and  text");
+});
+
+test("undecided is recognised in every usual spelling", () => {
+  for (const text of ["TBD", "tbd.", "To be decided", "to be determined later", "- To be confirmed", "Cache: to be decided", "TODO: write", "TODO write this later", "| TODO |", "x TBD y"]) {
+    assert.equal(hasPlaceholder(text), true, text);
+  }
+  for (const text of ["A TODO app", "- TODO list with reminders", "An email to be confirmed by the user", "`TBD` is allowed"]) {
+    assert.equal(hasPlaceholder(text), false, text);
+  }
+  assert.deepEqual(["TBD", "", "???"].map(isUnknown), [true, true, true]);
+  assert.deepEqual(["TBD (ask Ravi)", "To be decided by Ravi", "Todo app for students", "Yes"].map(isDecided), [false, false, true, true]);
+});
+
+test("huge or hostile lines are read quickly", () => {
+  const started = Date.now();
+  parseOutline(`#${" ".repeat(50_000)}\u2028\n# a${" ".repeat(50_000)}b\n`);
+  const text = renderBlock("idea", "line\n".repeat(200_000));
+  assert.ok(syncDocument(text, context({ idea: "short" })).content.length < 200);
+  assert.ok(Date.now() - started < 5_000);
 });
 
 test("managed blocks notice edits, ignore line endings and skip broken markers", () => {
@@ -117,6 +161,27 @@ test("the requirements table gains rows and never loses the person's columns", (
   assert.doesNotMatch(started, /FR-\d+ \| TBD/);
 });
 
+test("a requirements row with any own text is never removed", () => {
+  const table = (head: string, ...rows: string[]) => renderBlock("features-table", [head, head.replace(/[^|]+/g, "---"), ...rows].join("\n"), "");
+  const sync = (text: string) => syncDocument(text, context({ features: ["Reports"] })).content;
+  const owner = sync(table("| ID | Owner | Requirement | Priority | Acceptance Criteria |", "| FR-001 | TBD | Login with a code | TBD | In 10 seconds |"));
+  assert.match(owner, /Login with a code \| TBD \| In 10 seconds/);
+  assert.match(owner, /\| FR-002 \| TBD \| Reports \| Must \| TBD \|/);
+  const notes = sync(table("| ID | Requirement | Priority | Acceptance Criteria |", "| FR-001 | TBD | Must | TBD | Ask Ravi about limits |"));
+  assert.match(notes, /Ask Ravi about limits/);
+  const typed = sync(table("| ID | Requirement | Priority | Acceptance Criteria |", "| FR-001 | reports | Must | Monthly |"));
+  assert.doesNotMatch(typed, /FR-002/);
+});
+
+test("a feature that comes back gets a new row", () => {
+  const both = context({ features: ["Login", "Reports"] });
+  const start = renderTemplate("{{block:features-table}}", both).replace(/\| FR-002.*\n/, "");
+  const removed = syncDocument(start, context({ features: ["Login"] }));
+  assert.equal(removed.notes.length, 1);
+  assert.equal(syncDocument(removed.content, context({ features: ["Login"] })).notes.length, 0);
+  assert.match(syncDocument(removed.content, both).content, /FR-002 \| Reports/);
+});
+
 test("context text cannot break a table or use a placeholder", () => {
   const result = renderTemplate("{{projectName}} {{unknown}}\n{{block:features-table}}", context({ projectName: "{{projectType}} $&", features: ["a | b"] }));
   assert.match(result, /^\{\{projectType\}\} \$& \{\{unknown\}\}/);
@@ -137,6 +202,29 @@ test("a section only counts when the person wrote something", () => {
   assert.equal(status("एक सर्वर और एक डेटाबेस"), "done");
   assert.equal(status("N/A"), "done");
   assert.equal(status("A TODO app for small teams"), "done");
+  assert.equal(status("To be decided later"), "empty");
+  assert.equal(status("None of this is decided yet. TBD"), "partial");
+  assert.equal(status("- TBD\n- N/A\n- TBD"), "partial");
+  assert.equal(status("### Web app\n\n### Worker"), "partial");
+  assert.equal(status("我们使用一台服务器和数据库"), "done");
+  assert.equal(status("数据库"), "partial");
+  assert.equal(status("| Task | Status |\n|---|---|\n| Build the login page | TODO |"), "done");
+});
+
+test("deleting TBD is not the same as writing something", () => {
+  const trd = registry.template("trd");
+  const cleared = renderTemplate(trd.content, context({})).replaceAll("TBD", "").replaceAll("|  |", "||");
+  for (const section of auditDocument(cleared, trd, registry.boilerplate)) assert.equal(section.status, "empty", section.title);
+});
+
+test("short normal answers count, but the sample text of v0.2 does not", () => {
+  const template = registry.template("permission-matrix");
+  const roles = "- Admin\n- Manager\n- User\n- Guest";
+  const current = renderTemplate(template.content, context({})).replace("- TBD", roles);
+  const old = `# Permission Matrix\n\n## Roles\n\n${roles}\n\n## Approval Rules\n\nList actions that require approval.\n`;
+  assert.equal(auditDocument(current, template, registry.boilerplate)[0]!.status, "done");
+  assert.deepEqual(auditDocument(old, template, registry.boilerplate).map((section) => section.status), ["empty", "empty", "missing"]);
+  assert.equal(auditDocument(old.replace("- Guest", "- Accountant"), template, registry.boilerplate)[0]!.status, "done");
 });
 
 test("every built-in template starts at zero and is valid", () => {
@@ -163,6 +251,15 @@ test("questions are answered by a tick, by an answer or by the context", () => {
   const settled = settleQuestions(document, context({ idea: "x", problem: "p" }));
   assert.equal(settled.settled.length, 1);
   assert.match(settled.content, /- \[x\] What user or business problem.*\n {2}- Answer: see 00-project-context\.md/);
+  const answered = (body: string) => parseQuestions(`- [ ] A?\n${body}`)[0]!;
+  assert.equal(answered("  - Answer: TBD (ask Ravi)").answered, false);
+  assert.equal(answered("  - **Answer:** By phone").answer, "By phone");
+  assert.equal(answered("- Answer: By phone").answer, "By phone");
+  assert.equal(answered("  - Answer:\n    - Phone\n    - Email").answer, "Phone Email");
+  assert.equal(answered("\nUnrelated text").answered, false);
+  const old = settleQuestions("- Which features are mandatory for MVP launch?\n", context({ features: ["Login"] }));
+  assert.equal(old.content, "- [x] Which features are mandatory for MVP launch?\n");
+  assert.equal(settleQuestions(document, context({ idea: "x", problem: "TBD, ask Raj" })).settled.length, 0);
   assert.equal(parseQuestions("- [ ] A?\n  - Answer: yes\n- [ ] B?\n  - Answer: TBD\n- [x] C?\n- Old style?").filter((item) => !item.answered).length, 2);
 });
 

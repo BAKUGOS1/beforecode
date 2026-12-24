@@ -9,7 +9,7 @@ export const list: Command = {
   summary: "Show project types, templates and packs",
   usage: "beforecode list [types|templates|packs]",
   maxPositionals: 1,
-  options: { pack: OPTIONS.pack },
+  options: { pack: { ...OPTIONS.pack, description: "Also show an extra template pack" } },
   examples: ["beforecode list types"],
   async run(input) {
     const mode = input.positionals[0] ?? "all";

@@ -1,9 +1,10 @@
 import { createInterface } from "node:readline/promises";
 import { BeforeCodeError } from "../errors.js";
 import { parseList, type ProjectContext } from "../core/context.js";
+import type { Registry } from "../core/pack.js";
 import type { Io } from "./command.js";
 
-export async function askForContext(io: Io, defaults: ProjectContext): Promise<ProjectContext> {
+export async function askForContext(io: Io, registry: Registry, defaults: ProjectContext): Promise<ProjectContext> {
   const terminal = createInterface({ input: io.stdin, output: io.stdout });
   // Without this, Ctrl+D would end the program without a word.
   const closed = new Promise<never>((_, reject) => {
@@ -15,6 +16,16 @@ export async function askForContext(io: Io, defaults: ProjectContext): Promise<P
     return answer.trim() || fallback;
   };
 
+  const askType = async () => {
+    io.stdout.write(`Project types: ${[...registry.types.keys()].join(", ")}\n`);
+    for (;;) {
+      const answer = await ask("Project type (Enter to guess it from the idea)", defaults.projectType);
+      const type = answer && registry.findType(answer)?.name;
+      if (type !== undefined) return type;
+      io.stdout.write(`"${answer}" is not in the list. Choose one of the names above, or press Enter.\n`);
+    }
+  };
+
   try {
     io.stdout.write("Tell BeforeCode about the project. Press Enter to skip anything you do not know yet.\n\n");
     return {
@@ -23,7 +34,7 @@ export async function askForContext(io: Io, defaults: ProjectContext): Promise<P
       idea: await ask("What are you building?"),
       users: parseList(await ask("Who is it for? (separate with commas)")),
       problem: await ask("What problem does it solve?"),
-      projectType: await ask("Project type (Enter to guess it from the idea)"),
+      projectType: await askType(),
       features: parseList(await ask("Must-have features (separate with commas)")),
       outOfScope: parseList(await ask("Not in the first version (separate with commas)")),
       tech: parseList(await ask("Tech preferences (separate with commas)")),

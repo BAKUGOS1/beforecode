@@ -1,5 +1,7 @@
+import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 
@@ -17,9 +19,25 @@ export interface ApplyResult {
   backup: string | null;
 }
 
+/** Reads text in UTF-8, or in UTF-16 when the file says so. Windows PowerShell writes UTF-16. */
+export function decodeText(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+/** Text with unreadable characters would be saved as damage, so it is refused before that. */
+export function assertReadable(text: string, path: string): void {
+  if (/[\uFFFD\0]/.test(text)) throw notUtf8(path);
+}
+
+function notUtf8(path: string): BeforeCodeError {
+  return new BeforeCodeError("NOT_UTF8", `${path} is not saved as UTF-8, so some characters cannot be read.`, "Save the file as UTF-8 in your editor and try again. Nothing was changed.");
+}
+
 export async function readOptional(path: string): Promise<string | null> {
   try {
-    return await readFile(path, "utf8");
+    return decodeText(await readFile(path));
   } catch (error) {
     if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
     if (errorCode(error) === "EISDIR") throw new BeforeCodeError("NOT_A_FILE", `${path} is a folder, but a file was expected.`);
@@ -60,69 +78,116 @@ export function insideProject(cwd: string, path: string, label: string): string 
   return toPosix(relative(resolve(cwd), absolute));
 }
 
-/** Follows links, so a linked folder cannot lead a write out of the project. */
-async function assertRealPathInside(cwd: string, target: string): Promise<void> {
+/** Follows links, so a linked folder or file cannot lead a write out of the project. */
+async function assertRealPathInside(cwd: string, path: string): Promise<void> {
   const root = await realpath(cwd);
-  let existing = target;
-  for (;;) {
+  for (let existing = join(cwd, path); ; existing = dirname(existing)) {
     try {
-      const real = await realpath(existing);
-      if (isInside(root, real)) return;
-      throw new BeforeCodeError("OUTSIDE_PROJECT", `${toPosix(relative(cwd, target))} is a link to a place outside the project, so it was not written.`);
+      if (isInside(root, await realpath(existing))) return;
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
-      existing = dirname(existing);
+      // Nothing is here yet, so look at the folder above. A link to nowhere is different:
+      // writing to it would create a file wherever it points.
+      if (!(await lstat(existing).catch(() => null))?.isSymbolicLink()) continue;
     }
+    throw new BeforeCodeError("OUTSIDE_PROJECT", `${path} is a link to a place outside the project, so nothing was written.`);
   }
+}
+
+interface PreparedChange {
+  change: FileChange;
+  target: string;
+  temporary: string;
+  /** The bytes before this run, or null for a new file. */
+  original: Buffer | null;
 }
 
 /**
- * The only function that writes to a project. It checks every path first, saves the old
- * version of each file it is about to overwrite, then swaps the new files in one by one.
+ * The only function that writes to a project. It checks everything first, saves the old
+ * versions, and then puts the new files in place. When one file fails, all are put back.
  */
-export async function applyChanges(cwd: string, changes: FileChange[], { backup = true } = {}): Promise<ApplyResult> {
+export async function applyChanges(cwd: string, changes: FileChange[]): Promise<ApplyResult> {
+  const prepared: PreparedChange[] = [];
   for (const change of changes) {
     insideProject(cwd, change.path, "The target");
-    await assertRealPathInside(cwd, join(cwd, change.path));
-  }
-
-  const overwritten = changes.filter((change) => change.action !== "create" && change.path !== CONFIG_FILE);
-  let backupFolder: string | null = null;
-  if (backup && overwritten.length) {
-    backupFolder = `${STATE_FOLDER}/backups/${timestamp()}-${randomUUID().slice(0, 4)}`;
-    await assertRealPathInside(cwd, join(cwd, backupFolder));
-    for (const change of overwritten) {
-      const target = join(cwd, backupFolder, change.path);
-      await mkdir(dirname(target), { recursive: true });
-      await copyFile(join(cwd, change.path), target);
+    await assertRealPathInside(cwd, change.path);
+    const path = join(cwd, change.path);
+    const target = await realpath(path).catch(() => path);
+    let original: Buffer | null = null;
+    if (change.action === "create") {
+      if (await lstat(path).catch(() => null)) throw new BeforeCodeError("FILE_EXISTS", `${change.path} already exists. Nothing was changed.`);
+    } else {
+      original = await readFile(target);
+      if (change.action === "update" && !isUtf8(original)) throw notUtf8(change.path);
     }
-    const ignore = join(cwd, STATE_FOLDER, ".gitignore");
-    if ((await readOptional(ignore)) === null) await writeFile(ignore, "backups/\n", "utf8");
+    prepared.push({ change, target, temporary: `${target}.${randomUUID().slice(0, 8)}.tmp`, original });
   }
 
-  for (const change of changes) await writeAtomic(join(cwd, change.path), change.content, change.action === "create");
-  return { backup: backupFolder };
+  const backup = await saveBackup(cwd, prepared);
+  const done: PreparedChange[] = [];
+  let current = "";
+  try {
+    for (const { change, target, temporary } of prepared) {
+      current = change.path;
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(temporary, change.content, { encoding: "utf8", flag: "wx" });
+    }
+    for (const item of prepared) {
+      current = item.change.path;
+      // A new file must not replace one that appeared in the meantime.
+      if (item.original === null) await copyFile(item.temporary, item.target, constants.COPYFILE_EXCL);
+      else await rename(item.temporary, item.target);
+      done.push(item);
+    }
+  } catch (error) {
+    const restored = await putBack(done);
+    const reason = errorCode(error) === "EEXIST" ? "the file already exists" : describe(error);
+    throw new BeforeCodeError(
+      "WRITE_FAILED",
+      `Could not write ${current}: ${reason}.`,
+      restored ? "All files are as they were before." : `Some files were already changed. The old versions are in ${backup}.`
+    );
+  } finally {
+    await Promise.all(prepared.map(({ temporary }) => rm(temporary, { force: true })));
+  }
+  return { backup };
 }
 
-async function writeAtomic(path: string, content: string, mustBeNew: boolean): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  if (mustBeNew) {
+async function saveBackup(cwd: string, prepared: PreparedChange[]): Promise<string | null> {
+  const overwritten = prepared.filter((item) => item.original !== null);
+  if (!overwritten.length) return null;
+  const folder = `${STATE_FOLDER}/backups/${timestamp()}-${randomUUID().slice(0, 4)}`;
+  const ignore = `${STATE_FOLDER}/.gitignore`;
+  await assertRealPathInside(cwd, folder);
+  await assertRealPathInside(cwd, ignore);
+  for (const { change, original } of overwritten) {
+    const path = join(cwd, folder, change.path);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, original!);
+  }
+  if ((await readOptional(join(cwd, ignore))) === null) await writeFile(join(cwd, ignore), "backups/\n", { flag: "wx" });
+  return folder;
+}
+
+async function putBack(done: PreparedChange[]): Promise<boolean> {
+  let complete = true;
+  for (const { target, original } of done) {
     try {
-      await writeFile(path, content, { encoding: "utf8", flag: "wx" });
-      return;
-    } catch (error) {
-      if (errorCode(error) === "EEXIST") throw new BeforeCodeError("FILE_EXISTS", `${path} appeared while BeforeCode was running, so it was not overwritten.`);
-      throw error;
+      if (original === null) await rm(target, { force: true });
+      else await writeFile(target, original);
+    } catch {
+      complete = false;
     }
   }
-  const real = await realpath(path).catch(() => path);
-  const temporary = `${real}.${randomUUID().slice(0, 8)}.tmp`;
-  try {
-    await writeFile(temporary, content, "utf8");
-    await rename(temporary, real);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  return complete;
+}
+
+function describe(error: unknown): string {
+  const code = errorCode(error);
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "no permission, or the file is read-only";
+  if (code === "EBUSY") return "the file is in use by another program";
+  if (code === "ENOSPC") return "the disk is full";
+  return error instanceof Error ? error.message : String(error);
 }
 
 export const CONFIG_FILE = ".beforecoderc.json";

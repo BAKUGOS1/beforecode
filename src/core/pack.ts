@@ -31,8 +31,12 @@ export interface Pack {
   description: string;
   templates: TemplateSpec[];
   types: TypeSpec[];
-  /** Lines of older templates that must not count as the person's own words. */
-  boilerplate: string[];
+  /**
+   * Text of older templates that must not count as the person's own words. A single line is
+   * always ignored. A list is ignored only when a section contains exactly those lines and the
+   * document has no HTML comments, which is how documents from old templates are recognised.
+   */
+  boilerplate: (string | string[])[];
 }
 
 /** A pack before its Markdown files are read. */
@@ -119,6 +123,9 @@ export function parseManifest(input: unknown, source: string): PackManifest {
       pack: name
     };
   });
+  const boilerplate = Array.isArray(root.boilerplate)
+    ? root.boilerplate.map((item, index) => (typeof item === "string" ? item : list(item, `boilerplate[${index}]`)))
+    : list(root.boilerplate, "boilerplate");
   if (isRecord(input) && !templates.length && !types.length) problems.push("a pack needs at least one template or project type");
 
   if (problems.length) {
@@ -129,7 +136,7 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     description: text(root.description, "description", ""),
     templates,
     types,
-    boilerplate: list(root.boilerplate, "boilerplate")
+    boilerplate
   };
 }
 
@@ -161,7 +168,7 @@ export class Registry {
   readonly packs: Pack[];
   readonly templates = new Map<string, TemplateSpec>();
   readonly types = new Map<string, TypeSpec>();
-  readonly boilerplate: string[];
+  readonly boilerplate: (string | string[])[];
 
   constructor(packs: Pack[]) {
     this.packs = packs;
@@ -178,8 +185,14 @@ export class Registry {
     }
   }
 
+  /** Accepts the name or the label, in any case: "saas", "SaaS" or "SaaS product". */
+  findType(name: string): TypeSpec | undefined {
+    const wanted = name.trim().toLowerCase();
+    return this.types.get(wanted) ?? [...this.types.values()].find((type) => type.label.toLowerCase() === wanted);
+  }
+
   type(name: string): TypeSpec {
-    const type = this.types.get(name);
+    const type = this.findType(name);
     if (type) return type;
     throw unknownName("project type", name, this.types.keys(), "Run beforecode list types to see them all.");
   }

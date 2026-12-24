@@ -57,11 +57,15 @@ export function isEdited(block: Block): boolean {
 
 export function replaceBlocks(markdown: string, replacements: Map<Block, string>): string {
   const lines = normalizeNewlines(markdown).split("\n");
-  const ordered = [...replacements].sort(([a], [b]) => b.start - a.start);
-  for (const [block, text] of ordered) {
-    lines.splice(block.start, block.end - block.start + 1, ...text.split("\n"));
+  const parts: string[] = [];
+  let next = 0;
+  for (const [block, text] of [...replacements].sort(([a], [b]) => a.start - b.start)) {
+    if (block.start > next) parts.push(lines.slice(next, block.start).join("\n"));
+    parts.push(text);
+    next = block.end + 1;
   }
-  return lines.join("\n");
+  if (next < lines.length) parts.push(lines.slice(next).join("\n"));
+  return parts.join("\n");
 }
 
 /** Stops user text from opening or closing a comment, which could fake a marker. */

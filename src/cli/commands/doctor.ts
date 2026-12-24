@@ -1,7 +1,8 @@
 import type { ProjectAudit } from "../../core/audit.js";
-import { BeforeCodeError } from "../../errors.js";
+import { CONTEXT_FILE } from "../../core/context.js";
+import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
-import type { Project } from "../../workspace/project.js";
+import type { HandoffState, Project } from "../../workspace/project.js";
 import type { Command } from "../command.js";
 import { OPTIONS, auditData, gate, openProject, verdict } from "../shared.js";
 
@@ -20,14 +21,14 @@ export const doctor: Command = {
     const { exitCode, lines } = gate(input.values, audit.score);
     const outdated = await findOutdated(project);
     const handoff = await project.handoffState();
-    const steps = nextSteps(audit, project, outdated.length > 0, handoff.agents && handoff.handoff);
+    const steps = nextSteps(audit, project, outdated.length > 0, handoff);
 
     const text = [`${audit.label}: ${audit.score}% ready`, verdict(audit)];
     const weak = audit.documents.filter((doc) => doc.file && doc.score < 100);
     for (const doc of weak) {
       text.push("", `${doc.file}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
       for (const section of doc.sections) {
-        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}`);
+        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${section.fromContext && project.hasContext ? " (comes from the project context)" : ""}`);
       }
     }
     if (audit.missing.length) text.push("", "Missing documents:", ...audit.missing.map((name) => `  - ${name}`));
@@ -41,24 +42,35 @@ export const doctor: Command = {
 };
 
 async function findOutdated(project: Project): Promise<string[]> {
-  if (!project.hasContext) return [];
-  try {
-    const { report } = await project.sync({ dryRun: true });
-    return report.updated.map((item) => item.file);
-  } catch (error) {
-    // A wrong project type in the context file is reported by sync itself.
-    if (error instanceof BeforeCodeError && error.code === "UNKNOWN_NAME") return [`${project.docsPath}/00-project-context.md (${error.message})`];
-    throw error;
-  }
+  if (!project.hasContext || project.unknownType) return [];
+  const { changes } = await project.sync({ dryRun: true });
+  return changes.map((change) => change.path);
 }
 
-function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, hasHandoff: boolean): string[] {
+function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, handoff: { agents: HandoffState; handoff: HandoffState }): string[] {
   const steps: string[] = [];
+  const context = project.path(CONTEXT_FILE);
   if (!project.hasConfig && !project.files.size) return ["Run beforecode start to capture the project context."];
-  if (outdated) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
-  if (audit.missing.length) steps.push(`Run beforecode init${project.config.projectType === audit.type ? "" : ` --type ${audit.type}`} to add ${plural(audit.missing.length, "missing document")}.`);
-  if (audit.openQuestions) steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.docsPath}/01-open-questions.md.`);
-  if (audit.documents.some((doc) => doc.required && doc.file && doc.score < 100)) steps.push("Fill in the sections listed above. Write N/A where one does not apply.");
-  if (!hasHandoff) steps.push("Run beforecode handoff before an AI agent starts coding.");
+
+  if (project.unknownType) steps.push(`Fix the Project Type in ${context}. "${project.unknownType}" is not known. Run beforecode list types to see the names.`);
+  if (audit.contextGaps.length) steps.push(`Fill in ${audit.contextGaps.join(", ")} in ${context}, then run beforecode sync.`);
+  else if (outdated) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
+
+  if (audit.missing.length) {
+    const count = plural(audit.missing.length, "missing document");
+    if (project.savedType === audit.type) steps.push(`Run beforecode init to add ${count}.`);
+    else if (project.hasContext) steps.push(`To plan a "${audit.type}" project, change the Project Type in ${context}, then run beforecode init to add ${count}.`);
+    else steps.push(`Run beforecode init --type ${audit.type} to add ${count}.`);
+  }
+  if (audit.openQuestions) {
+    steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.path(QUESTIONS_FILE)}. Write "Answer: ..." below a question, or tick its box.`);
+  }
+  const open = audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections);
+  if (open.some((section) => section.status !== "done" && !(section.fromContext && project.hasContext))) {
+    steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
+  }
+
+  if (handoff.agents === "other") steps.push("Run beforecode handoff --merge to add the plan to your AGENTS.md.");
+  else if (handoff.agents === "none" || handoff.handoff !== "plan") steps.push("Run beforecode handoff before an AI agent starts coding.");
   return steps.length ? steps : ["Nothing. The plan is ready to build."];
 }

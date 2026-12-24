@@ -13,7 +13,7 @@ export const sync: Command = {
     const project = await openProject(input);
     const result = await project.sync({ dryRun: flag(input.values, "dry-run") });
     const { report } = result;
-    const lines = result.changes.length ? writeReport(result) : ["Everything is already up to date."];
+    const lines = result.changes.length ? writeReport(result) : [report.unmanaged.length ? "Nothing to update." : "Everything is already up to date."];
     if (report.settled.length) lines.push(`Ticked ${plural(report.settled.length, "question")} that the context now answers`);
     if (report.kept.length) {
       lines.push("", "Left alone because you edited them:");
@@ -21,6 +21,10 @@ export const sync: Command = {
       lines.push("To take the context value again, delete the text between the two markers and run sync.");
     }
     if (report.notes.length) lines.push("", "Please review:", ...report.notes.map((note) => `- ${note.file}: ${note.text}`));
+    if (report.unmanaged.length) {
+      lines.push("", "Sync cannot update these documents, because they have no BeforeCode markers. Check them by hand:");
+      lines.push(...report.unmanaged.map((file) => `- ${file}`));
+    }
     if (report.missing.length) lines.push("", `Missing documents: ${report.missing.join(", ")}. Run beforecode init to add them.`);
     return { text: lines, data: { ...writeData(result), ...report } };
   }

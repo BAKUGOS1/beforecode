@@ -3,11 +3,16 @@ import {
   demoteHeadings,
   headingKey,
   linesToText,
+  isDividerRow,
+  parseHeading,
   parseOutline,
+  splitRow,
   stripComments,
+  type Line,
   type Section
 } from "./markdown.js";
 import { neutralize } from "./blocks.js";
+import { isDecided, isUnknown } from "./placeholder.js";
 import { squash } from "./text.js";
 
 export const UNKNOWN = "TBD";
@@ -66,54 +71,113 @@ export function emptyContext(): ProjectContext {
   };
 }
 
-export function isUnknown(value: string): boolean {
-  return /^(?:tbd|to be decided|unknown|\?+)?[.\s]*$/i.test(value.trim());
+/** The fields an AI agent cannot work without, by their heading in the context file. */
+export function contextGaps(context: ProjectContext): string[] {
+  const needed: (TextField | ListField)[] = ["idea", "problem", "users", "features"];
+  return FIELDS.filter((field) => needed.includes(field.key) && !isSettled(context[field.key])).map((field) => field.title);
 }
 
-/** Reads "a, b", one item per line, or a Markdown list. Commas inside list items are kept. */
-export function parseList(value: string): string[] {
-  const lines = value.split("\n");
-  const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
-  const items: string[] = [];
-  if (lines.some((line) => bullet.test(line))) {
-    for (const line of lines) {
-      const match = bullet.exec(line);
-      if (match) items.push(match[1]!);
-      else if (line.trim() && items.length && /^\s/.test(line)) items[items.length - 1] += ` ${line}`;
-      else if (line.trim()) items.push(line);
-    }
-  } else {
-    items.push(...value.split(/[\n,]/));
+export function isSettled(value: string | string[]): boolean {
+  return Array.isArray(value) ? value.some(isDecided) : isDecided(value);
+}
+
+/** Splits at commas, but not inside brackets, and drops a joining "and". */
+function splitCommas(text: string): string[] {
+  const items = [""];
+  let depth = 0;
+  for (const char of text) {
+    if (/[([{]/.test(char)) depth += 1;
+    else if (/[)\]}]/.test(char)) depth = Math.max(0, depth - 1);
+    if (char === "," && depth === 0) items.push("");
+    else items[items.length - 1] += char;
   }
+  return items.map((item, index) => (index ? item.replace(/^\s*and\s+/i, "") : item));
+}
+
+function cleanList(items: string[]): string[] {
   return [...new Set(items.map(squash).filter((item) => !isUnknown(item)))];
 }
 
-function sectionField(section: Section): Field | undefined {
-  const key = headingKey(section.title);
-  return FIELDS.find((field) => headingKey(field.title) === key || field.aliases.includes(key));
+/** Reads the value of an option such as --features "login, reports". */
+export function parseList(value: string): string[] {
+  return cleanList(value.split("\n").flatMap(splitCommas));
 }
 
-function assign(context: ProjectContext, field: Field, text: string): void {
-  if (field.list) {
-    context[field.key as ListField] = parseList(text);
-  } else if (!isUnknown(text)) {
-    context[field.key as TextField] = field.key === "idea" || field.key === "problem" ? text : squash(text);
+const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+
+/**
+ * Reads the list a person wrote below a heading: bullets, a table, sub-headings, or plain text.
+ * Text around the list is returned as `rest`, so the caller can keep it.
+ */
+export function parseListSection(lines: Line[]): { items: string[]; rest: string } {
+  const text = lines.filter((line) => !line.code);
+  const rest: string[] = lines.filter((line) => line.code).map((line) => line.text);
+  const result = (items: string[]) => ({ items: cleanList(items), rest: rest.join("\n").trim() });
+
+  if (text.some((line) => BULLET.test(line.text))) {
+    const items: { text: string; children: string[] }[] = [];
+    let base = 0;
+    let previousBlank = true;
+    for (const { text: line } of text) {
+      const bullet = BULLET.exec(line);
+      const last = items.at(-1);
+      if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
+      else if (bullet) {
+        base = bullet[1]!.length;
+        items.push({ text: bullet[2]!, children: [] });
+      } else if (line.trim() && last && (!previousBlank || /^\s/.test(line))) {
+        if (last.children.length) last.children.push(`${last.children.pop()} ${line.trim()}`);
+        else last.text += ` ${line.trim()}`;
+      } else if (line.trim()) rest.push(line);
+      previousBlank = !line.trim();
+    }
+    return result(items.map((item) => (item.children.length ? `${item.text.replace(/:\s*$/, "")}: ${item.children.join("; ")}` : item.text)));
   }
+
+  const divider = text.findIndex((line) => isDividerRow(line.text));
+  if (divider > 0) {
+    const column = /^(?:id|no\.?|nr\.?|#)?$/i.test(splitRow(text[divider - 1]!.text)?.[0] ?? "") ? 1 : 0;
+    const rows = text.slice(divider + 1).map((line) => splitRow(line.text));
+    rest.push(...text.filter((line) => splitRow(line.text) === null).map((line) => line.text));
+    return result(rows.map((row) => row?.[column] ?? ""));
+  }
+
+  const headings = text.map(parseHeading).filter((heading) => heading !== null);
+  if (headings.length) {
+    rest.push(...text.map((line) => line.text));
+    return result(headings.map((heading) => heading.title));
+  }
+
+  const paragraphs = text.map((line) => line.text).join("\n").split(/\n\s*\n/);
+  return result(paragraphs.flatMap((paragraph) => (/[.!?](?:\s|$)/.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
-function visibleText(section: Section): string {
-  return linesToText(stripComments(section.lines));
+function findField(title: string, useAliases: boolean): Field | undefined {
+  const key = headingKey(title);
+  return FIELDS.find((field) => headingKey(field.title) === key) ?? (useAliases ? FIELDS.find((field) => field.aliases.includes(key)) : undefined);
+}
+
+/** Stores one section and returns the text that did not fit into the field. */
+function assign(context: ProjectContext, field: Field, lines: Line[], read: (text: string) => string = (text) => text): string {
+  if (field.list) {
+    const { items, rest } = parseListSection(lines.map((line) => ({ ...line, text: read(line.text) })));
+    context[field.key as ListField] = items;
+    return rest;
+  }
+  const text = read(linesToText(lines));
+  if (!isUnknown(text)) context[field.key as TextField] = field.key === "idea" || field.key === "problem" ? text : squash(text);
+  return "";
 }
 
 /** Reads docs/00-project-context.md. Sections a person added are ignored, never an error. */
 export function parseContextDocument(markdown: string): ProjectContext {
   const context = emptyContext();
-  const seen = new Set<string>();
-  for (const section of parseOutline(markdown).sections) {
-    const field = sectionField(section);
-    if (!field || seen.has(field.key)) continue;
-    seen.add(field.key);
-    assign(context, field, restore(visibleText(section)));
+  const { sections } = parseOutline(markdown);
+  for (const field of FIELDS) {
+    // The official heading wins, so an extra "Summary" section cannot replace the idea.
+    const section =
+      sections.find((item) => findField(item.title, false) === field) ?? sections.find((item) => findField(item.title, true) === field);
+    if (section) assign(context, field, stripComments(section.lines), restore);
   }
   return context;
 }
@@ -127,30 +191,32 @@ export function parseIdeaDocument(markdown: string): ProjectContext {
   const context = emptyContext();
   const seen = new Set<string>();
   const rest: string[] = [];
+  const keep = (section: Section, text: string) => {
+    if (section.title || text) rest.push(`## ${section.title}\n\n${text}`.trim());
+  };
+
+  const generic = /^(?:my |the |an? )?(?:project |app |product )?(?:idea|context|brief|notes?|plan)s?$/i;
+  if (outline.title && !generic.test(outline.title)) {
+    if (outline.title.length <= 80) context.projectName = outline.title;
+    else rest.push(outline.title);
+  }
   const preamble = linesToText(stripComments(outline.preamble));
   if (preamble) rest.push(preamble);
 
   for (const section of outline.sections) {
-    const field = sectionField(section);
-    const text = visibleText(section);
+    const field = findField(section.title, true);
+    const lines = stripComments(section.lines);
+    const text = linesToText(lines);
     if (field?.key === "idea") {
       if (!isUnknown(text)) rest.push(text);
     } else if (field && !seen.has(field.key)) {
       seen.add(field.key);
-      assign(context, field, text);
-    } else if (text) {
-      rest.push(`## ${section.title}\n\n${text}`);
-    }
+      const left = assign(context, field, lines);
+      if (left) keep(section, left);
+    } else keep(section, text);
   }
 
-  context.idea = rest.join("\n\n").trim();
-  if (outline.title) {
-    const generic = /^(?:my |the |an? )?(?:project |app |product )?(?:idea|context|brief|notes?|plan)s?$/i;
-    if (!context.projectName && outline.title.length <= 80 && !generic.test(outline.title)) {
-      context.projectName = outline.title;
-    }
-    if (!context.idea) context.idea = outline.title;
-  }
+  context.idea = rest.join("\n\n").trim() || (outline.title ?? "");
   return context;
 }
 

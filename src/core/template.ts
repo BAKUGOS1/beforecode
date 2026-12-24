@@ -1,10 +1,11 @@
 import { findBlocks, isEdited, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
-import { UNKNOWN, formatList, formatText, isUnknown, type ProjectContext } from "./context.js";
-import { isDividerRow, splitRow, tableCell } from "./markdown.js";
+import { UNKNOWN, formatList, formatText, type ProjectContext } from "./context.js";
+import { headingKey, isDividerRow, splitRow, tableCell } from "./markdown.js";
+import { isDecided, isUnknown } from "./placeholder.js";
 import { detectEol, fingerprint, normalizeNewlines, squash } from "./text.js";
 
 const TABLE = "features-table";
-const TABLE_HEAD = "| ID | Requirement | Priority | Acceptance Criteria |\n|---|---|---|---|";
+const COLUMNS = ["ID", "Requirement", "Priority", "Acceptance Criteria"];
 
 function blockValue(name: string, context: ProjectContext): string | null {
   switch (name) {
@@ -46,13 +47,18 @@ export interface SyncResult {
   notes: string[];
 }
 
+/** True when BeforeCode could keep a document made from this template up to date. */
+export function hasBlocks(template: string): boolean {
+  return /\{\{\s*block:/.test(template);
+}
+
 /** Brings the managed blocks of one document up to date and touches nothing else. */
 export function syncDocument(markdown: string, context: ProjectContext): SyncResult {
   const result: SyncResult = { content: markdown, updated: [], kept: [], notes: [] };
   const replacements = new Map<Block, string>();
   for (const block of findBlocks(markdown)) {
     if (block.name === TABLE) {
-      const merged = mergeTable(block, context.features);
+      const merged = mergeTable(block, context.features.filter(isDecided));
       if (merged.text) {
         replacements.set(block, merged.text);
         result.updated.push(block.name);
@@ -77,18 +83,34 @@ export function withEol(text: string, eol: "\r\n" | "\n"): string {
   return eol === "\n" ? text : normalizeNewlines(text).replaceAll("\n", eol);
 }
 
-function featureStamp(features: string[]): string {
-  return features.map((feature) => fingerprint(squash(feature).toLowerCase())).join(",");
+function featureStamp(feature: string): string {
+  return fingerprint(squash(feature).toLowerCase());
 }
 
-function tableRow(number: number, feature: string): string {
-  return `| FR-${String(number).padStart(3, "0")} | ${tableCell(neutralize(feature))} | Must | ${UNKNOWN} |`;
+function row(cells: string[]): string {
+  return `| ${cells.join(" | ")} |`;
+}
+
+/** Fills the columns the table really has, also when the person added or moved some. */
+function requirementRow(columns: string[], number: number, feature: string): string {
+  return row(
+    columns.map((column, index) => {
+      if (index === requirementColumn(columns)) return tableCell(neutralize(feature));
+      if (headingKey(column) === "id") return `FR-${String(number).padStart(3, "0")}`;
+      return headingKey(column) === "priority" ? "Must" : UNKNOWN;
+    })
+  );
+}
+
+function requirementColumn(columns: string[]): number {
+  const index = columns.findIndex((column) => /requirement|feature/i.test(column));
+  return index === -1 ? Math.min(1, columns.length - 1) : index;
 }
 
 function renderTable(context: ProjectContext): string {
-  const features = context.features.length ? context.features : [UNKNOWN];
-  const rows = features.map((feature, index) => tableRow(index + 1, feature));
-  return renderBlock(TABLE, [TABLE_HEAD, ...rows].join("\n"), featureStamp(context.features));
+  const decided = context.features.filter(isDecided);
+  const rows = (decided.length ? decided : [UNKNOWN]).map((feature, index) => requirementRow(COLUMNS, index + 1, feature));
+  return renderBlock(TABLE, [row(COLUMNS), `|${COLUMNS.map(() => "---").join("|")}|`, ...rows].join("\n"), decided.map(featureStamp).join(","));
 }
 
 /**
@@ -96,35 +118,42 @@ function renderTable(context: ProjectContext): string {
  * The marker remembers which features already have a row, so a reworded row is not added twice.
  */
 function mergeTable(block: Block, features: string[]): { text?: string; note?: string } {
-  const known = block.stamp.split(",").filter(Boolean);
-  const wanted = features.map((feature) => ({ feature, stamp: featureStamp([feature]) }));
-  const fresh = wanted.filter(({ stamp }) => !known.includes(stamp));
-  const gone = known.filter((stamp) => !wanted.some((item) => item.stamp === stamp));
-
   const lines = block.body.split("\n");
-  const cells = lines.map((line) => (isDividerRow(line) ? null : splitRow(line)));
-  let note: string | undefined;
-  if (gone.length) {
-    const named = cells.flatMap((row) => (row?.[1] && gone.includes(featureStamp([row[1].replaceAll("\\|", "|")])) ? [row[1]] : []));
-    note = named.length
-      ? `requirements no longer in the context: ${named.join(", ")}`
-      : "a feature was removed from the context, so review the requirements table";
-  }
-  if (!fresh.length) return note ? { note } : {};
+  const divider = lines.findIndex(isDividerRow);
+  const columns = (divider > 0 ? splitRow(lines[divider - 1]!) : null) ?? COLUMNS;
+  const requirement = requirementColumn(columns);
+  const rows = lines.map((line, index) => (index > divider ? splitRow(line) : null));
+  const written = new Map(
+    rows.flatMap((cells) => (cells?.[requirement] ? [[featureStamp(cells[requirement].replaceAll("\\|", "|")), cells[requirement]] as const] : []))
+  );
 
-  // A row that was never filled in makes room for the first real feature.
+  const known = block.stamp.split(",").filter(Boolean);
+  const wanted = new Map(features.map((feature) => [featureStamp(feature), feature]));
+  const fresh = [...wanted].filter(([stamp]) => !known.includes(stamp) && !written.has(stamp)).map(([, feature]) => feature);
+  const gone = known.filter((stamp) => !wanted.has(stamp));
+  const named = gone.flatMap((stamp) => written.get(stamp) ?? []);
+  let note: string | undefined;
+  if (named.length) note = `requirements no longer in the context: ${named.join(", ")}`;
+  else if (gone.length) note = "a feature was removed from the context, so check that no row still describes it";
+
+  // Forget a removed feature once its row is gone, so it gets a new row if it ever comes back.
+  const stamp = [...known.filter((item) => wanted.has(item) || written.has(item)), ...[...wanted.keys()].filter((item) => !known.includes(item))].join(",");
+  if (stamp === known.join(",") && !fresh.length) return note ? { note } : {};
+
+  // The untouched first row makes room for a real feature. A row with any own text stays.
   const kept = lines.filter((_, index) => {
-    const row = cells[index];
-    return !(row && /^FR-\d+$/i.test(row[0] ?? "") && isUnknown(row[1] ?? "") && isUnknown(row[3] ?? ""));
+    const cells = rows[index];
+    const untouched = cells?.every((cell, column) => isUnknown(cell) || /^FR-\d+$/i.test(cell) || (column !== requirement && cell === "Must"));
+    return !(untouched && fresh.length);
   });
-  const highest = Math.max(0, ...kept.map((line) => Number(/^\s*\|\s*FR-(\d+)/i.exec(line)?.[1] ?? 0)));
-  let last = kept.findLastIndex((line) => splitRow(line) !== null);
-  if (last === -1) {
-    kept.push(...(kept.some((line) => line.trim()) ? [""] : []), ...TABLE_HEAD.split("\n"));
-    last = kept.length - 1;
+  if (divider === -1 && fresh.length) {
+    if (kept.some((line) => line.trim())) kept.push("");
+    kept.push(row(COLUMNS), `|${COLUMNS.map(() => "---").join("|")}|`);
   }
-  kept.splice(last + 1, 0, ...fresh.map(({ feature }, index) => tableRow(highest + index + 1, feature)));
-  const stamp = [...known, ...fresh.map((item) => item.stamp)].join(",");
-  const text = renderBlock(TABLE, kept.join("\n"), stamp);
+  const highest = Math.max(0, ...kept.map((line) => Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)));
+  const last = kept.findLastIndex((line) => splitRow(line) !== null);
+  const added = fresh.map((feature, index) => requirementRow(columns, highest + index + 1, feature));
+  const body = [...kept.slice(0, last + 1), ...added, ...kept.slice(last + 1)].join("\n");
+  const text = renderBlock(TABLE, body, stamp);
   return note ? { text, note } : { text };
 }
