@@ -48,8 +48,8 @@ test("headings inside code blocks are not sections", () => {
   assert.equal(headingKey("2. Non-Goals"), headingKey("non goals"));
 });
 
-test("lists keep commas inside bullets and ignore placeholders", () => {
-  assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard"]);
+test("lists keep commas inside bullets, and a doubt stays with the item before it", () => {
+  assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard, TBD"]);
   assert.deepEqual(parseList("maps (Google, OSM), chat, and calls"), ["maps (Google, OSM)", "chat", "calls"]);
   const read = (body: string) => parseIdeaDocument(`Intro\n\n## Features\n\n${body}\n`);
   assert.deepEqual(read("- Book a slot, with OTP\n  and reminder\n* Calendar\n- TBD").features, ["Book a slot, with OTP and reminder", "Calendar"]);

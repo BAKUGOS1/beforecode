@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseContextDocument, parseIdeaDetails, parseIdeaDocument, parseList } from "../src/core/context.js";
+import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
+import { collectAnswers, moveAnswers, parseQuestions, settleQuestions } from "../src/core/questions.js";
+import { Sandbox } from "./helpers.js";
+
+const QUESTIONS = "docs/01-open-questions.md";
+const DOUBTS = ["We don't know yet", "I do not know", "abhi socha nahi", "mujhe nahi pata", "Hume abhi nahi pata", "will decide later", "We'll decide later", "We haven't decided", "I'm not sure", "baad me sochenge", "मुझे नहीं पता"];
+
+test("'we do not know' is no decision in any wording, and a sentence with these words is one", () => {
+  for (const text of DOUBTS) assert.deepEqual([isUnknown(text), isDecided(text), hasPlaceholder(`- Users: ${text}`)], [true, false, true], text);
+  for (const text of ["PDF bill ?? pata nahi", "Chat, not sure", "reports - not decided", "Export (not sure)", "Postgres or Mongo? not decided yet.", "ask Ravi", "We haven't decided which database"]) assert.equal(isDecided(text), false, text);
+  for (const text of ["We don't know who has paid", "I am not sure which slot is free", "Ask AI", "Ask the doctor", "ask questions", "Decide later button", "Orders: paid, pending", "Not sure? Ask the app. We will decide together", "Re-undecided"]) assert.equal(isDecided(text), true, text);
+});
+
+test("a doubt in a comma list stays with the item before it, and no word is lost", () => {
+  assert.deepEqual(parseList("Flutter or React Native, not decided yet"), ["Flutter or React Native, not decided yet"]);
+  assert.deepEqual(parseList("Login, chat, not decided yet, payments"), ["Login", "chat, not decided yet", "payments"]);
+  assert.deepEqual(parseList("Residents, guests, and not sure"), ["Residents", "guests, and not sure"]);
+  assert.deepEqual([parseList("not sure"), parseList("not sure, ask Ravi"), parseList("TBD")], [[], ["not sure, ask Ravi"], []]);
+
+  const { context, understood } = parseIdeaDetails("# App\n\nFor one building.\n\nTech: Flutter or React Native, not decided yet\n\n## Users\n\nResidents, guests, not sure\n\n## Features\n\n- Login\n- not decided yet\n- TBD\n");
+  assert.deepEqual([context.tech, context.users, context.features], [["Flutter or React Native, not decided yet"], ["Residents", "guests, not sure"], ["Login", "not decided yet"]]);
+  assert.deepEqual(understood.map((item) => item.field), ["Target Users", "MVP Features"], "the technology is not understood as a decision");
+});
+
+test("start keeps the doubt, leaves the question open and gives the item no requirement", () =>
+  Sandbox.use(async (box) => {
+    await box.ok("start", "--type", "small", "--idea", "Court booking", "--tech", "Flutter or React Native, not decided yet", "--features", "Login, chat, not sure, payments");
+    assert.match(await box.read(QUESTIONS), /- \[ \] Which frontend/);
+    await box.ok("handoff");
+    const agents = await box.read("AGENTS.md");
+    assert.match(agents, /### Tech choices\n\n- Flutter or React Native, not decided yet\n/);
+    assert.match(agents, /- FR-002 \(Must\): payments\. Done when: TBD\n- chat, not sure\n/);
+  }));
+
+const question = (id: string, answer: string, box = " ") => `- [${box}] What? <!-- question:${id} -->\n  - Answer: ${answer}\n`;
+
+test("an answer that leaves something open does not answer its question anywhere", () => {
+  const read = (id: string, answer: string) => {
+    const text = question(id, answer);
+    const [found] = parseQuestions(text);
+    return [found!.answered, found!.answer, collectAnswers(text).get(id)];
+  };
+  for (const id of ["metric", "features", "users"]) {
+    for (const answer of [...DOUBTS, "ask Ravi", "Ask Ravi about it", "pending", "Need to ask Ravi", "50 a week, not sure", "maybe Postgres", "ask the client"]) assert.deepEqual(read(id, answer), [false, null, "TBD"], `${id}: ${answer}`);
+  }
+  assert.deepEqual(read("problem", "We don't know who has paid"), [true, "We don't know who has paid", "We don't know who has paid"]);
+  for (const [id, answer] of [["scope", "None"], ["tech", "Nothing"], ["integrations", "No"], ["metric", "See 04-prd.md"]]) assert.equal(read(id!, answer!)[0], true, answer);
+  assert.equal(parseQuestions(question("metric", "ask Ravi", "x"))[0]!.answered, true, "a tick by the person stays");
+  assert.deepEqual(parseContextDocument(moveAnswers("# C\n", question("scope", "None")).content).outOfScope, ["None"]);
+});
+
+test("doctor, next and the handoff agree that such a question is open", () =>
+  Sandbox.use(async (box) => {
+    await box.ok("start", "--type", "small", "--idea", "Court booking", "--features", "Book a slot");
+    await box.finish();
+    await box.edit(QUESTIONS, /(?<=question:metric -->\n {2}- Answer:) .*/, " ask Ravi");
+    await box.ok("sync");
+    const doctor = await box.json("doctor");
+    assert.deepEqual([doctor.ready, doctor.openQuestions], [false, 1]);
+    assert.match((await box.json("next")).message, /an open question: What is the main success metric/);
+    await box.ok("handoff");
+    const agents = await box.read("AGENTS.md");
+    assert.match(agents, /### Open questions\n\n[^\n]*\n\n- What is the main success metric for v1\?\n/);
+    assert.doesNotMatch(agents, /Ravi/);
+  }));
+
+test("a note below 'Answer: TBD' never turns into the answer", () => {
+  const before = "- [ ] What? <!-- question:idea -->\n  - Answer: TBD\n    - ask Ravi about the name\n";
+  const context = parseContextDocument("## Raw Idea\n\nCourt booking\n");
+  const { content } = settleQuestions(before, context);
+  assert.equal(content, before.replace("[ ]", "[x]").replace(" -->", " by-context -->"));
+  const [found] = parseQuestions(content, context);
+  assert.deepEqual([found!.answer, found!.answered, found!.inContext], [null, true, true]);
+  // The same for a reply with an open point, although the rest of it is what the context says.
+  const reply = "- [ ] What? <!-- question:features -->\n  - Answer: Login, ask Ravi\n";
+  const settled = settleQuestions(reply, parseContextDocument("## MVP Features\n\n- Login\n")).content;
+  assert.match(settled, /\[x\] [\s\S]*Answer: Login, ask Ravi\n$/);
+  assert.equal(settleQuestions(settled, parseContextDocument("# C\n")).content, reply);
+});
+
+test("a decided idea file still reads as before", () => {
+  assert.deepEqual(parseIdeaDocument("Features: Login, chat and calls, export").features, ["Login", "chat and calls", "export"]);
+});

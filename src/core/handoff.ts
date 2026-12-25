@@ -1,5 +1,5 @@
 import type { ProjectAudit } from "./audit.js";
-import { formatList, formatText, type ProjectContext } from "./context.js";
+import { formatList, formatText, withoutPostponed, type ProjectContext } from "./context.js";
 import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings, parseHeading, scanLines } from "./markdown.js";
@@ -28,16 +28,18 @@ function facts(input: HandoffInput): string[] {
   const { context, audit } = input;
   const inside = (text: string) => demoteHeadings(formatText(text), 4);
   const { build, skip } = scopeLists(input);
+  const { now, later } = withoutPostponed(context.idea);
   const commands = context.commands.filter(isDecided);
   const parts = [
     ...(audit.ready ? [] : [`**Plan status:** ${audit.score}% complete, not ready. Unfinished parts: \`${input.docsPath}/${input.handoffFile}\``]),
     `**Project:** ${neutralize(context.projectName)} (${audit.label})`,
     ...(commands.length ? ["### Commands", formatList(commands)] : []),
-    "### What we are building", inside(shorten(context.idea, input)),
+    "### What we are building", inside(shorten(now, input)),
     "### Problem", inside(shorten(context.problem, input)),
     "### Users", formatList(context.users),
     "### Build in v1", build,
     "### Do not build in v1", skip,
+    ...(later ? ["The idea mentions this for later, so it is not in v1 either:", inside(shorten(later, input))] : []),
     "### Tech choices", formatList(context.tech)
   ];
   if (!isUnknown(context.deadline)) parts.push("### Deadline", inside(context.deadline));

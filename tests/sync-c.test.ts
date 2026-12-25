@@ -291,14 +291,14 @@ test("an answer over several lines moves as one, or not at all", () => {
 
 test("an answer that is not a decision leaves the field open", () => {
   for (const [id, answer] of [
-    ["features", "Login, ask Ravi"], ["features", "No"], ["features", "None."], ["problem", "We haven't decided"], ["problem", "Need to ask Ravi"],
+    ["features", "Login, ask Ravi"], ["features", "No"], ["features", "None."], ["problem", "Need to ask Ravi"],
     ["features", "See 04-prd.md, section 2"], ["features", "See the PRD"], ["features", "see the PRD, section 2"], ["features", "Same as Calendly, but simpler"], ["tech", "07-trd.md"], ["tech", "[TRD](07-trd.md)"], ["tech", "See 07-trd.md#stack"], ["tech", "`docs/07-trd.md`"]
   ]) {
     const { saved, notes, same } = move(id!, `  - Answer: ${answer}`);
     assert.deepEqual([saved.features, saved.users, saved.tech, saved.problem, same, notes.length], [[], [], [], "", true, 1], answer);
   }
   // These say "not decided" in plain words, so the question just stays open, like "TBD, ask Ravi".
-  for (const answer of ["Not sure yet, ask Ravi", "I don’t know", "TBD, ask Ravi"]) {
+  for (const answer of ["Not sure yet, ask Ravi", "I don’t know", "TBD, ask Ravi", "We haven't decided"]) {
     const { saved, notes, same } = move("features", `  - Answer: ${answer}`);
     assert.deepEqual([saved.features, same, notes.length], [[], true, 0], answer);
   }

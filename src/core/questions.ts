@@ -1,7 +1,7 @@
 import { BULLET, CONTEXT_FILE, SENTENCE, UNKNOWN, contextTitle, formatText, isSettled, parseContextDocument, parseListSection, setContextField, type ProjectContext } from "./context.js";
 import { appendText } from "./blocks.js";
 import { RULE, headingKey, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
-import { isDecided, isUnknown } from "./placeholder.js";
+import { isDecided, isOpenReply, isUnknown, startsUndecided } from "./placeholder.js";
 import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
@@ -84,7 +84,7 @@ export function renderQuestionsDocument(context: ProjectContext, { answers = new
 }
 
 function renderQuestion({ id, text }: TypeQuestion, answer: string): string {
-  return `- [${isDecided(answer) ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
+  return `- [${isOpenReply(answer) ? " " : "x"}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
 }
 
 /** Adds the questions that the file does not have yet, each one to its group. Every other byte stays. */
@@ -135,7 +135,7 @@ interface ParsedQuestion extends Omit<Question, "formatted"> {
   body: string;
   /** The answer in the shape of its context field, or null when moving it would lose something. */
   value: string | string[] | null;
-  /** Why the answer is not a value: it names another place, or it leaves something open. */
+  /** Why the answer is not a value: it names another place, or it leaves something open. Then the question is not answered. */
   gap: "reference" | "open" | null;
 }
 
@@ -172,21 +172,23 @@ function scanQuestions(markdown: string): ParsedQuestion[] {
     const next = questions[position + 1];
     const answer = readAnswer(lines, question, next?.line ?? lines.length);
     question.inContext = question.byContext || answer === POINTER;
-    if (!isDecided(answer)) return;
-    question.answered = true;
-    if (answer === POINTER) return;
+    if (startsUndecided(answer)) return;
+    if (answer === POINTER) {
+      question.answered = true;
+      return;
+    }
     question.answer = answer;
     const { start, end, line } = question;
     const own = lines.slice(start, end + 1);
     const { label, rows } = answerText(own);
     question.body = readText(label, rows, indentOf(lines[line]!.text));
-    if (!question.spec?.field) return;
     // A checkbox right below the answer can be one of its items.
     const isNested = next !== undefined && indentOf(lines[next.line]!.text) > indentOf(lines[line]!.text);
     // A comment or a code block in the answer has no place in a field.
     const isWhole = !question.hasMore && !isNested && own.every(({ code, text }, index) => !code && text === raw[start + index]!.text);
-    if (isWhole) question.value = readValue(own, question, indentOf(lines[line]!.text));
-    question.gap = findGap(own, question.value, answer);
+    if (question.spec?.field && isWhole) question.value = readValue(own, question, indentOf(lines[line]!.text));
+    question.gap = findGap(own, question, answer);
+    question.answered ||= question.gap !== "open";
   });
   return questions;
 }
@@ -226,14 +228,21 @@ function readAnswer(lines: Line[], question: ParsedQuestion, end: number): strin
       break;
     }
   }
-  if (label && !isDecided(label)) return "";
+  if (label && startsUndecided(label)) return "";
   return squash([label ?? "", ...parts].filter((part) => !isUnknown(part)).join(" "));
 }
 
 export function parseQuestions(markdown: string, context: ProjectContext | null = null): Question[] {
-  return scanQuestions(markdown).map(({ id, text, answer, answered, inContext, body, spec }) => ({
-    id, text, answer, formatted: answer === null ? null : formatText(body), answered, inContext: inContext || Boolean(context && spec?.field && isSettled(context[spec.field]))
-  }));
+  return scanQuestions(markdown).map((question) => {
+    const { id, text, answered, inContext, body, spec } = question;
+    const answer = decidedAnswer(question);
+    return { id, text, answer, formatted: answer === null ? null : formatText(body), answered, inContext: inContext || Boolean(context && spec?.field && isSettled(context[spec.field])) };
+  });
+}
+
+/** An answer that leaves something open is no decision, so no other document may show it as one. */
+function decidedAnswer({ answer, gap }: ParsedQuestion): string | null {
+  return gap === "open" ? null : answer;
 }
 
 /**
@@ -242,10 +251,10 @@ export function parseQuestions(markdown: string, context: ProjectContext | null 
  */
 export function collectAnswers(markdown: string): Answers {
   const answers = new Map<string, string>();
-  for (const { id, spec, answer, answered, body } of scanQuestions(markdown)) {
-    const key = id ?? spec?.id;
+  for (const question of scanQuestions(markdown)) {
+    const key = question.id ?? question.spec?.id;
     if (!key || (answers.get(key) ?? UNKNOWN) !== UNKNOWN) continue;
-    answers.set(key, answer !== null ? formatText(body) : answered ? "" : UNKNOWN);
+    answers.set(key, decidedAnswer(question) !== null ? formatText(question.body) : question.answered ? "" : UNKNOWN);
   }
   return answers;
 }
@@ -279,13 +288,9 @@ function readText(label: string, rows: Line[], outer: number): string {
   return [label, ...text].join("\n").trim();
 }
 
-/** Answers such as "not sure yet", "ask Ravi" or a bare "yes". None of them can be built. */
-const OPEN_POINTS = [
-  /^(?:(?:i|we)(?:['’](?:m|re|ve)| am| are| have)?\s+)?(?:still\s+)?(?:not (?:yet )?(?:sure|decided|known|clear)|unsure|undecided|(?:don['’]?t|do not) know|(?:haven['’]?t|have not) decided|no idea|(?:need|have) to (?:ask|decide|check)|will (?:ask|decide)|maybe)(?![\p{L}\p{N}])/iu,
-  // "Ask Ravi" is a reminder, "Ask questions" is a feature.
-  /^[Aa]sk\s+(?:\p{Lu}|(?:my|our|the)\s)/u,
-  /^(?:yes|no|ok(?:ay)?|none|nothing|n\/?a)\W*$/i
-];
+/** Nobody can build a "yes". "None" says enough about the scope and the technology, but a product without users or features is not decided. */
+const SAYS_NOTHING = /^(?:yes|no|ok(?:ay)?)\W*$/i;
+const NONE = /^(?:none|nothing|n\/?a)\W*$/i;
 
 /** Answers that name another place. "See free slots, book a slot" is a list of features, so "see" alone is not enough there. */
 const REFERENCES = [
@@ -297,15 +302,17 @@ const REFERENCES = [
   /^\[[^\]]*\]\([^)]*\)\W*$/
 ];
 
-function findGap(own: Line[], value: string | string[] | null, answer: string): ParsedQuestion["gap"] {
+function findGap(own: Line[], { spec, value }: ParsedQuestion, answer: string): ParsedQuestion["gap"] {
   const { label, rows } = answerText(own);
+  const field = spec?.field;
   const isBulleted = Array.isArray(value) && rows.some((line) => BULLET.test(line.text));
-  if ((isBulleted ? value : [answer]).every((text) => REFERENCES.some((pattern) => pattern.test(text)))) return "reference";
+  if (field && (isBulleted ? value : [answer]).every((text) => REFERENCES.some((pattern) => pattern.test(text)))) return "reference";
   // "Login, reports, TBD" is not finished either.
   const pieces = [label, ...rows.map((line) => BULLET.exec(line.text)?.[2] ?? line.text)].flatMap((text) => text.split(","));
   const hasUnknown = pieces.some((text) => text.trim() && isUnknown(text));
-  const isOpen = [Array.isArray(value) ? value : answer].flat().some((text) => OPEN_POINTS.some((pattern) => pattern.test(text)));
-  return hasUnknown || isOpen ? "open" : null;
+  const isProse = field === "idea" || field === "problem";
+  const isEmpty = (text: string) => field !== undefined && (SAYS_NOTHING.test(text) || (NONE.test(text) && field !== "outOfScope" && field !== "tech"));
+  return hasUnknown || [Array.isArray(value) ? value : answer].flat().some((text) => isOpenReply(text, isProse) || isEmpty(text)) ? "open" : null;
 }
 
 function isSameValue(saved: string | string[], answer: string | string[] | null): boolean {
@@ -333,7 +340,7 @@ export function moveAnswers(contextDocument: string, questions: string): MovedAn
   for (const { spec, answer, value, gap, text, line } of scanQuestions(questions)) {
     if (!spec?.field || answer === null) continue;
     if (isSettled(context[spec.field])) {
-      if (gap !== "reference" && !isSameValue(context[spec.field], value)) {
+      if (!gap && !isSameValue(context[spec.field], value)) {
         result.notes.push(`"${text}" is answered here and in ${CONTEXT_FILE}, but not in the same way. Keep the right answer there, and write "${POINTER}" here`);
       }
       continue;
@@ -368,7 +375,9 @@ export function settleQuestions(markdown: string, context: ProjectContext, moved
     const { text } = lines[line]!;
     if (!/^\s*[-*+]\s+\[[xX]\]/.test(text)) lines[line]!.text = text.replace(/^(\s*[-*+]\s+)(?:\[ \]\s+)?/, "$1[x] ");
   };
-  for (const { line, answerLine, start, end, answer, answered, byContext, spec, value, text } of scanQuestions(markdown)) {
+  for (const question of scanQuestions(markdown)) {
+    const { line, answerLine, start, end, answered, byContext, spec, value, text } = question;
+    const answer = decidedAnswer(question);
     if (!spec?.field) continue;
     const label = answerLine === null ? null : LABEL.exec(lines[answerLine]!.text);
     if (isSettled(context[spec.field])) {
@@ -379,8 +388,8 @@ export function settleQuestions(markdown: string, context: ProjectContext, moved
         tick(line);
       } else if (!answered) {
         tick(line);
-        // "Answer: TBD, ask Ravi" keeps its note, so the tick itself has to say where it came from.
-        if (label && isUnknown(label[2]!)) lines[answerLine!]!.text = `${label[1]} ${POINTER}`;
+        // "Answer: TBD, ask Ravi" keeps its note, also one line below, so the tick itself has to say where it came from.
+        if (label && isUnknown(label[2]!) && start === end) lines[answerLine!]!.text = `${label[1]} ${POINTER}`;
         else lines[line]!.text = lines[line]!.text.replace(MARK, "<!-- question:$1 by-context -->");
         settled.push(text);
       }

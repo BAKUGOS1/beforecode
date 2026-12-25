@@ -24,11 +24,11 @@ export const FIELDS: Field[] = [
   },
   {
     key: "problem", title: "Problem", list: false,
-    aliases: ["problem statement", "pain points", "what problem does it solve", "what problem does this solve", "dikkat", "dikkat kya hai", "samasya", "समस्या", "दिक्कत"]
+    aliases: ["problem statement", "pain points", "what problem does it solve", "what problem does this solve", "dikkat", "dikkat kya hai", "problem kya hai", "kya problem hai", "samasya", "समस्या", "दिक्कत"]
   },
   {
     key: "users", title: "Target Users", list: true,
-    aliases: ["users", "audience", "target audience", "who is it for", "who is this for", "users and personas", "personas", "user personas", "customers", "target customers", "kiske liye", "kiske liye hai", "किसके लिए", "किसके लिए है", "उपयोगकर्ता"]
+    aliases: ["users", "audience", "target audience", "who is it for", "who is this for", "users and personas", "personas", "user personas", "customers", "target customers", "kiske liye", "kiske liye hai", "kaun use karega", "kaun use karenge", "kon use karega", "किसके लिए", "किसके लिए है", "उपयोगकर्ता"]
   },
   { key: "projectType", title: "Project Type", list: false, aliases: ["type"] },
   { key: "goals", title: "Goals", list: true, aliases: ["project goals", "business goals", "objectives", "goals and objectives", "lakshya", "लक्ष्य"] },
@@ -37,7 +37,7 @@ export const FIELDS: Field[] = [
     key: "features", title: "MVP Features", list: true,
     aliases: ["mvp scope", "must have features", "must have", "mvp", "core features", "features", "feature list", "functional requirements", "requirements", "zaroori features", "फीचर्स"]
   },
-  { key: "outOfScope", title: "Out of Scope for v1", list: true, aliases: ["out of scope", "non goals", "not included", "abhi nahi banana", "अभी नहीं बनाना"] },
+  { key: "outOfScope", title: "Out of Scope for v1", list: true, aliases: ["out of scope", "non goals", "not included"] },
   { key: "tech", title: "Tech Preferences", list: true, aliases: ["tech stack", "tech", "stack", "technology", "technologies"] },
   { key: "aiMode", title: "AI Build Mode", list: false, aliases: ["ai mode", "will an ai coding agent build this"] },
   { key: "deadline", title: "Deadline or Launch Target", list: false, aliases: ["deadline", "timeline", "launch target", "launch date", "kab tak", "कब तक"] },
@@ -99,7 +99,7 @@ const FIRST_VERSION = "(?:v1(?:p0)?|mvp|version 1|(?:first|this) (?:version|rele
 const NOT_FIRST = [
   `(?:excluded|exclusions|not (?:included|planned|needed|building|doing)|(?:do not|don t) (?:build|do|include)|(?:won ?t|will not)(?: (?:have|do|build|include))?)(?: this time| for now| (?:in|for|from) (?:the )?${FIRST_VERSION})?`,
   `(?:not (?:in|for|part of)|out of) (?:the )?(?:scope|${FIRST_VERSION})`,
-  `${FIRST_VERSION} (?:me|mein) nahin?|abhi nahin?(?: (?:chahiye|banana|karna))?|अभी नहीं(?: (?:चाहिए|बनाना|करना))?`
+  `${FIRST_VERSION} (?:me|mein) nahin?|abhi nahin?|(?:abhi |kya )?nahin? (?:chahiye|banana|karna)|अभी नहीं|(?:अभी |क्या )?नहीं (?:चाहिए|बनाना|करना)`
 ].join("|");
 const NUMBERED = "(?:phase|v|version|release|milestone) ?";
 /** 2 and up, or a small release after the first one. "1p1" is how postponed() writes 1.1. */

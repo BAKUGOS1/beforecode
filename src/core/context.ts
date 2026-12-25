@@ -15,7 +15,7 @@ import {
 } from "./markdown.js";
 import { appendText, neutralize } from "./blocks.js";
 import { FIELDS, findField, findQuestion, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
-import { isDecided, isUnknown, startsUndecided } from "./placeholder.js";
+import { isDecided, isPlaceholder, isUnknown, startsUndecided } from "./placeholder.js";
 import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const UNKNOWN = "TBD";
@@ -94,7 +94,10 @@ export function isSettled(value: string | string[]): boolean {
 /** "10,000" and "1,00,000" are one number, "10,20,30" is a list. Everything else is one character. */
 const COMMA_PARTS = /(?<!\d,?)\d{1,3}(?:,\d{2,3})*,\d{3}(?!\d)|[^]/g;
 
-/** Splits at commas, but not inside brackets or numbers, and drops a joining "and". */
+/**
+ * Splits at commas, but not inside brackets or numbers, and drops a joining "and".
+ * "Login, chat, not decided yet" says something about the chat, so the doubt stays with it.
+ */
 function splitCommas(text: string): string[] {
   // "TBD, ask Ravi" is one open point, not a feature called "ask Ravi".
   if (startsUndecided(text)) return [text];
@@ -106,11 +109,20 @@ function splitCommas(text: string): string[] {
     if (part === "," && depth === 0) items.push("");
     else items[items.length - 1] += part;
   }
-  return items.map((item, index) => (index ? item.replace(/^\s*and\s+/i, "") : item));
+  const result: string[] = [];
+  items.forEach((item, index) => {
+    const text = index ? item.replace(/^\s*and\s+/i, "") : item;
+    if (!text.trim()) return;
+    if (result.length && isUnknown(text)) result.push(`${result.pop()},${item}`);
+    else result.push(text);
+  });
+  return result;
 }
 
+/** Nothing but "TBD" and "not sure" is an empty list. Beside real items, "not decided yet" is a note that stays. */
 function cleanList(items: string[]): string[] {
-  return [...new Set(items.map(squash).filter((item) => !isUnknown(item)))];
+  const unique = [...new Set(items.map(squash))];
+  return unique.every(isUnknown) ? [] : unique.filter((item) => !isPlaceholder(item));
 }
 
 /** Reads the value of an option such as --features "login, reports". */
@@ -233,11 +245,17 @@ interface Label {
   spaced: boolean;
 }
 
-const LABEL = /^ {0,3}([-*+]\s+)?(\*{1,3}|_{1,3}|)(?![#>|])([^:*_]{1,60})(?::\2|\2\s*:)(.*)$/;
+const LABEL = /^ {0,3}([-*+]\s+)?(\*{1,3}|_{1,3}|)(?![#>|\s])([^:*_]{1,60})(?::\2|\2\s*:)(.*)$/;
 
-/** Reads "Title: value", "**Title:** value" or "- Title: value". */
+/** "**Title**" alone on a line is a heading too. */
+const BOLD_LINE = /^ {0,3}(\*{2,3}|_{2,3})(?!\s)([^:*_]{1,60})\1\s*$/;
+
+/** Reads "Title: value", "**Title:** value", "- Title: value" or "**Title**". */
 function readLabel(line: Line): Label | null {
-  const match = line.code ? null : LABEL.exec(line.text);
+  if (line.code) return null;
+  const bold = BOLD_LINE.exec(line.text);
+  if (bold) return { title: bold[2]!.trim(), value: "", bullet: false, bold: true, spaced: true };
+  const match = LABEL.exec(line.text);
   if (!match) return null;
   const [, bullet, marks, title, value] = match;
   return { title: title!.trim(), value: value!.trim(), bullet: bullet !== undefined, bold: marks !== "", spaced: /^(?:\s|$)/.test(value!) };
@@ -282,6 +300,23 @@ function splitLater(lines: Line[]): { now: Line[]; later: Group[] } {
     (open?.lines ?? now).push(line);
   }
   return { now, later };
+}
+
+/** Takes the sections that wait for a later version out of a text, together with a heading that then stands above nothing. */
+export function withoutPostponed(text: string): { now: string; later: string } {
+  const [now, later]: [Line[], Line[]] = [[], []];
+  let level = 0;
+  for (const line of scanLines(text)) {
+    const heading = parseHeading(line);
+    if (heading && level && heading.level <= level) level = 0;
+    if (heading && !level && postponed(heading.title)) {
+      level = heading.level;
+      while (now.length && (!now.at(-1)!.text.trim() || (parseHeading(now.at(-1)!)?.level ?? 9) < level)) now.pop();
+      now.push({ text: "", code: false });
+    }
+    (level ? later : now).push(line);
+  }
+  return { now: linesToText(now), later: linesToText(later) };
 }
 
 interface Leftover {
@@ -497,6 +532,22 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
   return { sections, rest };
 }
 
+/**
+ * The names of lists and parts that stay in the idea, such as "Baad me kabhi:" above bullets, or "Features - login, chat".
+ * Nobody reads them as a field, so the person should hear about it.
+ */
+function unreadLabels(lines: Line[]): NotUsed[] {
+  const written = lines.filter((line) => line.text.trim());
+  return written.flatMap((line, index) => {
+    const text = line.text.trim();
+    if (line.code || text.length > 80 || BULLET.test(text) || SENTENCE.test(text)) return [];
+    const title = groupHeading(line)?.title;
+    if (title !== undefined) return BULLET.test(written[index + 1]?.text ?? "") ? [{ section: title, text }] : [];
+    const name = text.split(/\s[-–—]\s/)[0]!;
+    return namesPart(name) ? [{ section: name, text }] : [];
+  });
+}
+
 /** Nothing but "TBD" or "- TBD". */
 function isBare(lines: Line[]): boolean {
   return lines.every((line) => isUnknown(BULLET.exec(line.text)?.[2] ?? line.text));
@@ -594,6 +645,7 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   }
   const intro = linesToText(labels.rest);
   if (intro) rest.push(intro);
+  notUsed.push(...unreadLabels(labels.rest));
 
   // An empty "Features" heading must not hide the "Must have" list below it.
   const chosen = chooseSections(sections.filter((section) => !isUnknown(linesToText(section.lines)) && fitsField(section)));
@@ -620,7 +672,9 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
     }
   }
 
-  context.idea = rest.join("\n\n").trim() || (title ?? "");
+  // What comes later does not say what the project is, so the idea is still open.
+  const idea = rest.join("\n\n").trim();
+  context.idea = idea && !withoutPostponed(idea).now ? `${UNKNOWN}\n\n${idea}` : idea || (title ?? "");
   const eachAnswer = (write: (parts: AnswerPart[]) => string) => new Map([...answers].map(([id, parts]) => [id, write(parts)]));
   return {
     context,

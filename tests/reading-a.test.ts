@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it as test } from "node:test";
 import { auditDocument } from "../src/core/audit.js";
-import { emptyContext, parseContextDetails, parseContextDocument, parseIdeaDetails, parseIdeaDocument, parseList, renderContextDocument } from "../src/core/context.js";
+import { contextGaps, emptyContext, parseContextDetails, parseContextDocument, parseIdeaDetails, parseIdeaDocument, parseList, renderContextDocument } from "../src/core/context.js";
 import { detectType } from "../src/core/detect.js";
 import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
 import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
@@ -47,6 +47,24 @@ test("everyday headings fill the field they mean", () => {
     assert.deepEqual([understood, notUsed], [[], [{ section: title, text: "- one" }]], title);
     assert.match(context.idea, /- one/);
   }
+});
+
+test("everyday Hinglish labels are read, and a label that nobody knows is named", () => {
+  const text = "Problem kya hai:\n- log bhool jaate hai\n- hisaab nahi milta\n\n**Kaun use karega**\nDukaan wale\nunke bhai\n\nFeatures:\n- entry likhna\n\nBaad me:\n- payment link\n\nnahi chahiye:\n- GST\n- stock\n\nKuch aur:\n- ek\n\nसमस्या\nkuch bhi\n\nUsers - shops, homes\n\nThe end:\nnothing more.";
+  const { context, notUsed } = parseIdeaDetails(text);
+  assert.deepEqual([context.problem, context.users, context.features, context.outOfScope], ["- log bhool jaate hai\n- hisaab nahi milta", ["Dukaan wale", "unke bhai"], ["entry likhna"], ["GST", "stock"]]);
+  assert.deepEqual(notUsed.map((item) => item.section).sort(), ["Baad me", "Kuch aur", "Users", "समस्या"].sort());
+  assert.match(context.idea, /Kuch aur:\n- ek\n\nसमस्या\nkuch bhi\n\nUsers - shops, homes\n\nThe end:\nnothing more\./);
+  for (const title of ["Kya nahi banana", "Nahin chahiye", "नहीं चाहिए"]) assert.deepEqual(parseIdeaDocument(`An app.\n\n## ${title}\n\n- GST`).outOfScope, ["GST"], title);
+  // Bold words inside a list or a sentence are no heading.
+  assert.deepEqual(parseIdeaDocument("Features:\n- **Login**\n- **Export**\n\n**Users** pay by card.").features, ["**Login**", "**Export**"]);
+});
+
+test("an idea file that only says what comes later has no idea yet", () => {
+  const { context, notUsed } = parseIdeaDetails("# Problem\n\nSlots clash\n\n# Features\n\n- Book a slot\n\n## Later\n\n- Payments\n");
+  assert.equal(context.idea, "TBD\n\n## Later\n\n- Payments");
+  assert.deepEqual([contextGaps(context), notUsed.map((item) => item.section)], [["Raw Idea", "Target Users"], ["Later"]]);
+  assert.equal(parseIdeaDocument("A court app.\n\n## Later\n\n- Payments\n").idea, "A court app.\n\n## Later\n\n- Payments");
 });
 
 test("the closest heading wins, and an empty one never hides a filled one", () => {
@@ -137,7 +155,7 @@ test("undecided text inside a sentence is seen", () => {
   }
   assert.deepEqual(["Not decided yet, ask Ravi", "Postgres or Mongo, to be decided", "[Describe the goal]"].map(isDecided), [false, false, false]);
   assert.equal(isDecided("A CRM for clinics. It has plans, to be decided."), true);
-  assert.deepEqual(parseList("login, reports, to be decided"), ["login", "reports"]);
+  assert.deepEqual(parseList("login, reports, to be decided"), ["login", "reports, to be decided"]);
 
   const template = registry.template("trd");
   const status = (body: string) => auditDocument(`# T\n\n## Architecture Overview\n\n${body}\n`, template, registry.boilerplate)[0]!.status;
@@ -271,6 +289,9 @@ test("one word with two meanings does not decide the project type", () => {
 test("hostile text is still read quickly", () => {
   const started = process.cpuUsage();
   parseList("1,22,".repeat(20_000));
+  features(`- ${" ".repeat(20_000)}x`);
+  isDecided(`a${"? ".repeat(20_000)}b`);
+  parseList(`a${", not sure".repeat(5_000)}`);
   parseIdeaDocument(`${"Users: ".repeat(20_000)}\n${"- a\n\n".repeat(20_000)}`);
   parseIdeaDocument(`# K\n\n## Features\n\n${`### ${"later not in v1 ".repeat(2_000)}x\n`.repeat(20)}`);
   const words = ["not included in v1", "won't have this time", "excluded for now", "roadmap", "phase 2.1", "deferred to"];
@@ -284,6 +305,16 @@ test("hostile text is still read quickly", () => {
 
 describe("start --from", { concurrency: 4 }, () => {
   const IDEA = "# Khata\n\nA ledger with an online shop and a cart.\n\n## Pain points\n\nUdhaar is forgotten\n\n## Must haves\n\n- Add an entry\n\n### Later\n\n- Export\n\n## Pricing\n\nFree\n";
+
+  test("what the idea mentions for later is not a part of what an agent builds", () =>
+    Sandbox.use(async (box) => {
+      await box.write("idea.md", IDEA);
+      await box.ok("start", "--from", "idea.md");
+      await box.ok("handoff");
+      const agents = await box.read("AGENTS.md");
+      assert.match(agents, /### What we are building\n\nA ledger with an online shop and a cart\.\n\n#### Pricing\n\nFree\n\n### Problem/);
+      assert.match(agents, /### Do not build in v1\n\n- TBD\n\nThe idea mentions this for later, so it is not in v1 either:\n\n#+ Later\n\n- Export\n\n### Tech choices/);
+    }));
 
   test("says what it understood and what is missing", () =>
     Sandbox.use(async (box) => {
