@@ -30,8 +30,6 @@
     "bin",
     "dist",
     "templates",
-    "checklists",
-    "prompts",
     "docs/cli-usage.md",
     "docs/template-packs.md",
     "examples",

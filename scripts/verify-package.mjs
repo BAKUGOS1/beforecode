@@ -28,6 +28,11 @@ try {
     if (/^(src|tests|scripts|\.github)\//.test(path) || /(^|\/)\.env/.test(path)) throw new Error(`Should not be published: ${path}`);
   }
 
+  // npm says nothing when "files" names something that no longer exists.
+  for (const entry of JSON.parse(readFileSync(join(root, "package.json"), "utf8")).files) {
+    if (!files.some(({ path }) => path === entry || path.startsWith(`${entry}/`))) throw new Error(`Named in "files" but not in the package: ${entry}`);
+  }
+
   writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n');
   npm(["install", join(target, filename), "--no-audit", "--no-fund", "--offline"], project);
 

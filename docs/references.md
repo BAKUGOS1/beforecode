@@ -43,7 +43,7 @@ BeforeCode does not require these resources to use the CLI. They are included so
 Use these references when changing:
 
 - `package.json`, release workflow, npm publishing, or provenance behavior.
-- Markdown templates, examples, checklists, or README diagrams.
+- Markdown templates, examples, or README diagrams.
 - CLI commands that generate docs or affect AI handoff files.
 - Release notes, changelog entries, and version bumps.
 - Security, QA, and launch-readiness documents.
