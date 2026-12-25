@@ -1,8 +1,8 @@
 import { findBlocks } from "./blocks.js";
 import { restore } from "./context.js";
 import { headingKey, isDividerRow, scanLines, splitRow } from "./markdown.js";
-import { isUnknown, plainLine } from "./placeholder.js";
-import { editDistance, words } from "./text.js";
+import { isDecided, isUnknown, plainLine } from "./placeholder.js";
+import { editDistance, squash, words } from "./text.js";
 
 /** The managed block that holds the requirements. */
 export const TABLE = "features-table";
@@ -92,6 +92,26 @@ function isRequirementHeader(header: string[] | null): boolean {
 /** "Won't", "Later" and "Out" say that the row is deliberately not part of v1. */
 export function isSettledPriority(priority: string): boolean {
   return /^(?:won['’]?t|later|out)(?![\p{L}\p{N}])/iu.test(plainLine(priority).trim());
+}
+
+/** A row without a priority counts too, because nobody said that it can wait. */
+export function isMust(priority: string): boolean {
+  return isUnknown(priority) || /^(?:must|p0)(?![\p{L}\p{N}])/iu.test(plainLine(priority).trim());
+}
+
+/**
+ * Requirements and features that have no partner on the other side. A row may use other words than
+ * its feature, so as long as there are equally many of both, they are taken as pairs.
+ */
+export function unpairedFeatures<Row extends Requirement>(requirements: Row[], features: string[]): { rows: Row[]; features: string[] } {
+  const key = (text: string) => squash(text).toLowerCase();
+  const [written, wanted] = [new Set(requirements.map((item) => key(item.text))), new Set(features.map(key))];
+  let rows = requirements.filter((item) => !wanted.has(key(item.text)));
+  let left = features.filter((feature) => isDecided(feature) && !written.has(key(feature)));
+  if (rows.length === left.length) return { rows: [], features: [] };
+  // Hundreds of new wordings on both sides would take very long to compare, so there only the numbers count.
+  if (rows.length * left.length <= 10_000) [rows, left] = [rows.filter((item) => !left.some((feature) => isRewording(item.text, feature))), left.filter((feature) => !rows.some((item) => isRewording(item.text, feature)))];
+  return rows.length > left.length ? { rows: rows.filter((item) => !isSettledPriority(item.priority)), features: [] } : { rows: [], features: rows.length < left.length ? left : [] };
 }
 
 /** Words that add a detail: "Login" and "Login with a phone code", but not "Login and payments". */

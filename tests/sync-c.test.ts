@@ -42,7 +42,7 @@ test("answers to the open questions reach the context, the documents and the han
     assert.deepEqual((await box.json("check")).contextGaps, []);
     await box.ok("handoff");
     const agents = await box.read("AGENTS.md");
-    assert.match(agents, /### Build in v1\n\n- See free slots\n- book a slot/);
+    assert.match(agents, /### Build in v1\n\n- FR-001 \(Must\): See free slots\. Done when: TBD\n- FR-002 \(Must\): book a slot/);
     assert.doesNotMatch(agents, /### (?:Problem|Users|Build in v1)\n\n(?:- )?TBD/);
     assert.match(await box.ok("sync"), /already up to date/);
   }));

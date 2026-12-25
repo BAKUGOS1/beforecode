@@ -34,6 +34,8 @@ export interface ProjectContext {
   tech: string[];
   aiMode: string;
   deadline: string;
+  /** How to install, run and test the project. Optional, so it is never a gap. */
+  commands: string[];
 }
 
 /** Text that did not fill a field, under the heading the person gave it. */
@@ -63,7 +65,8 @@ export function emptyContext(): ProjectContext {
     outOfScope: [],
     tech: [],
     aiMode: "",
-    deadline: ""
+    deadline: "",
+    commands: []
   };
 }
 
@@ -178,7 +181,8 @@ const COLUMN_NAMES: Record<ListField, RegExp> = {
   users: /^(?:target )?(?:users?|roles?|personas?|audience)$/,
   features: /^(?:mvp )?(?:features?|requirements?)$/,
   outOfScope: /^(?:out of scope|excluded|features?|requirements?)$/,
-  tech: /^(?:tech|technology|technologies|tools?|choice|stack)$/
+  tech: /^(?:tech|technology|technologies|tools?|choice|stack)$/,
+  commands: /^commands?$/
 };
 
 /** The column of a table that holds the list: by its own name first, then the first one with real text. */

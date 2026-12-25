@@ -16,9 +16,11 @@ TBD
 
 ## Task Table
 
-| Task | Requirement | Owner | Status |
-|---|---|---|---|
-| TBD | TBD | TBD | TBD |
+<!-- Requirement and Depends on hold ids, such as "FR-001, FR-002" and "BP-001" -->
+
+| ID | Task | Requirement | Depends on | Owner | Status |
+|---|---|---|---|---|---|
+| BP-001 | TBD | TBD | TBD | TBD | TBD |
 
 ## Risks and Dependencies
 

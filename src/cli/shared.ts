@@ -1,8 +1,9 @@
 import { resolve } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { READY_SCORE, type ProjectAudit, type SectionStatus } from "../core/audit.js";
+import { some } from "../core/problems.js";
 import { plural } from "../core/text.js";
-import { Project, type WriteResult } from "../workspace/project.js";
+import { Project, type SyncReport, type WriteResult } from "../workspace/project.js";
 import { many, text, type CommandInput, type OptionSpec, type Values } from "./command.js";
 
 export const OPTIONS = {
@@ -47,7 +48,7 @@ const VERBS = { create: ["Created", "Would create"], update: ["Updated", "Would 
 export function writeReport(result: WriteResult): string[] {
   const lines = result.changes.map((change) => `${VERBS[change.action][result.dryRun ? 1 : 0]} ${change.path}`);
   if (result.docsMoved) lines.push(`Documentation folder: ${result.docsMoved.from} -> ${result.docsMoved.to}`);
-  if (result.skipped.length) lines.push(`Kept ${plural(result.skipped.length, "existing file")} unchanged`);
+  if (result.skipped.length) lines.push(`Kept ${plural(result.skipped.length, "existing file")} unchanged: ${some(result.skipped)}`);
   if (result.backup) lines.push(`Old versions saved in ${result.backup}`);
   if (result.dryRun) lines.push("Dry run: nothing was written.");
   return lines;
@@ -67,17 +68,60 @@ export function verdict(project: Project, audit: ProjectAudit): string {
   if (!project.files.size) return `No plan found in ${project.docsPath}. Run beforecode start to make one.`;
   const unfinished = countSections(audit, "partial", "empty", "missing");
   if (audit.ready) {
-    return unfinished
+    const text = unfinished
       ? `Ready to start: no question is open, but ${plural(unfinished, "section")} ${unfinished === 1 ? "is" : "are"} still unfinished.`
       : "Ready: every document is filled in and no question is open.";
+    // Files that are out of date have a line of their own.
+    const gaps = audit.gaps.filter((gap) => gap.kind !== "outdated").length;
+    return gaps ? `${text} ${plural(gaps, "gap")} left to look at.` : text;
   }
+  // Below the limit, the empty sections are part of the unfinished ones.
+  const problems = audit.problems.filter((problem) => problem.kind !== "empty-section" || audit.score >= READY_SCORE);
   const reasons = [
     ...(audit.contextGaps.length ? [`${audit.contextGaps.join(", ")} not decided in the project context`] : []),
     ...(audit.missing.length ? [plural(audit.missing.length, "missing document")] : []),
     ...(audit.score < READY_SCORE ? [plural(unfinished, "unfinished section")] : []),
-    ...(audit.openQuestions ? [plural(audit.openQuestions, "open question")] : [])
+    ...(audit.openQuestions ? [plural(audit.openQuestions, "open question")] : []),
+    ...(problems.length ? [`${problems[0]!.message}${problems.length > 1 ? `, and ${plural(problems.length - 1, "more problem", "more problems")}` : ""}`] : [])
   ];
   return `Not ready yet: ${reasons.join(", ")}.`;
+}
+
+export interface SyncPreview extends Pick<SyncReport, "unmanaged" | "moved" | "kept" | "notes"> {
+  /** The files that sync would change. */
+  outdated: string[];
+  /** Why sync cannot run, otherwise null. */
+  syncProblem: string | null;
+}
+
+/** What sync would do now. check, score and doctor all ask here, so they agree. */
+export async function previewSync(project: Project): Promise<SyncPreview> {
+  const nothing: SyncPreview = { outdated: [], unmanaged: [], moved: [], kept: [], notes: [], syncProblem: null };
+  if (!project.hasContext || project.unknownType) return nothing;
+  try {
+    const { changes, report } = await project.sync({ dryRun: true });
+    const { unmanaged, moved, kept, notes } = report;
+    return { outdated: changes.map((change) => change.path), unmanaged, moved, kept, notes, syncProblem: null };
+  } catch (error) {
+    // These commands change nothing, so what would stop sync is one more thing to fix.
+    if (!(error instanceof BeforeCodeError)) throw error;
+    return { ...nothing, syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
+  }
+}
+
+/** One line for check and score, which only name what doctor explains. */
+export function driftLines({ outdated, syncProblem }: SyncPreview): string[] {
+  if (syncProblem) return [syncProblem];
+  return outdated.length ? [`Out of date: ${some(outdated)}. Run beforecode sync.`] : [];
+}
+
+/** Problems or gaps as a list, each with its next step. */
+export function findingLines(title: string, findings: { message: string; fix: string }[]): string[] {
+  return findings.length ? ["", title, ...findings.map((finding) => `  - ${sentence(finding)}`)] : [];
+}
+
+export function sentence({ message, fix }: { message: string; fix: string }): string {
+  return `${message[0]!.toUpperCase()}${message.slice(1)}. ${fix}`;
 }
 
 function countSections(audit: ProjectAudit, ...statuses: SectionStatus[]): number {
@@ -87,7 +131,8 @@ function countSections(audit: ProjectAudit, ...statuses: SectionStatus[]): numbe
     .filter((section) => statuses.includes(section.status)).length;
 }
 
-export function auditData(project: Project, audit: ProjectAudit): Record<string, unknown> {
+export function auditData(project: Project, { trace, planned, ...audit }: ProjectAudit): Record<string, unknown> {
+  // The links have their own command.
   return { planFound: project.files.size > 0, ...audit };
 }
 

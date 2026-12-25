@@ -1,5 +1,5 @@
 import { flag, type Command } from "../command.js";
-import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
+import { OPTIONS, openProject, verdict, writeData, writeReport } from "../shared.js";
 
 export const handoff: Command = {
   name: "handoff",
@@ -30,6 +30,11 @@ export const handoff: Command = {
           : `Kept ${path}: it has your own text. Use --merge to add the plan at the end, or --force to replace the file.`
       );
     }
-    return { text: lines.length ? lines : ["The handoff is already up to date."], data: { ...writeData(result), edited: result.edited } };
+    if (!lines.length) lines.push("The handoff is already up to date.");
+    const audit = project.audit();
+    if (!audit.ready) lines.push("", `The plan is ${audit.score}% complete. ${verdict(project, audit)}`);
+    const claudeHint = await project.claudeHint();
+    if (claudeHint) lines.push("", claudeHint);
+    return { text: lines, data: { ...writeData(result), edited: result.edited, score: audit.score, ready: audit.ready, claudeHint } };
   }
 };

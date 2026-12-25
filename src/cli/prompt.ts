@@ -40,7 +40,7 @@ export async function askForContext(io: Io, registry: Registry, defaults: Projec
       features: parseList(await ask("Must-have features (separate with commas)")),
       outOfScope: parseList(await ask("Not in the first version (separate with commas)")),
       tech: parseList(await ask("Tech preferences (separate with commas)")),
-      aiMode: await ask("Will an AI coding agent build this?"),
+      aiMode: await ask("How should AI agents work on this? (for example: ask before each commit)"),
       deadline: await ask("Deadline or launch target")
     };
   } finally {

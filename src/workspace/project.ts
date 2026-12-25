@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { auditProject, findDocument, type ProjectAudit } from "../core/audit.js";
@@ -7,15 +8,19 @@ import {
   DEFAULT_NAME,
   emptyContext,
   mergeContext,
+  parseContextDetails,
   parseContextDocument,
   renderContextDocument,
+  type NotUsed,
   type ProjectContext
 } from "../core/context.js";
 import { detectType, type Detection } from "../core/detect.js";
-import { renderAgents, renderHandoff } from "../core/handoff.js";
+import { renderAgents, renderHandoff, type HandoffInput } from "../core/handoff.js";
+import { parseOutline } from "../core/markdown.js";
 import type { Registry } from "../core/pack.js";
 import { QUESTIONS_FILE, moveAnswers, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
 import { missingBlocks, renderTemplate, syncDocument } from "../core/template.js";
+import { isHandoffFile } from "../core/trace.js";
 import { isDecided } from "../core/placeholder.js";
 import { configChange, loadConfig, type Config } from "./config.js";
 import {
@@ -35,6 +40,8 @@ import { loadRegistry } from "./packs.js";
 const AGENTS_FILE = "AGENTS.md";
 const HANDOFF_FILE = "ai-handoff.md";
 const RESERVED = [CONTEXT_FILE, QUESTIONS_FILE, HANDOFF_FILE];
+/** Claude Code reads these and skips AGENTS.md, unless one of them imports it. */
+const CLAUDE_FILES = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 
 export interface ProjectOptions {
   cwd: string;
@@ -226,7 +233,7 @@ export class Project {
     const context = this.namedContext(answers.content);
     const type = this.registry.type(context.projectType);
     const plan = new Plan(this);
-    const report: SyncReport = { updated: [], kept: [], notes: [], moved: answers.fields, settled: [], reopened: [], missing: [], unmanaged: [] };
+    const report: SyncReport = { updated: [], kept: [], notes: [], moved: answers.fields, settled: [], reopened: [], missing: [], unmanaged: [], notUsed: parseContextDetails(answers.content).notUsed };
     if (answers.fields.length) plan.update(CONTEXT_FILE, answers.content);
     for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
@@ -304,6 +311,27 @@ export class Project {
     return { agents: agents!, handoff: handoff! };
   }
 
+  /** A line to show when Claude Code will not see AGENTS.md in this project, otherwise null. */
+  async claudeHint(): Promise<string | null> {
+    const own = await Promise.all(CLAUDE_FILES.map((name) => readOptional(join(this.cwd, name)).catch(() => null)));
+    const found = CLAUDE_FILES.filter((_, index) => own[index] !== null);
+    // A link to AGENTS.md, or a copy of the plan, works as well as an import.
+    const isLoaded = own.some((text) => text !== null && (/(?:^|\s)@(?:\.{1,2}\/)*AGENTS\.md\b/m.test(text) || findBlocks(text).some((block) => block.name === "handoff")));
+    return found.length && !isLoaded ? `Claude Code may skip AGENTS.md here. Add a line with @${found[0] === CLAUDE_FILES[1] ? "../" : ""}AGENTS.md to ${found[0]}.` : null;
+  }
+
+  /** The Markdown files that no template claims, also in the folders right below, such as docs/adr. */
+  private async otherDocuments(audit: ProjectAudit): Promise<HandoffInput["otherDocuments"]> {
+    const folder = join(this.cwd, this.docsPath);
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    const folders = entries.filter((entry) => entry.isDirectory() && !/^(?:\.|node_modules$)/.test(entry.name)).map((entry) => entry.name).sort();
+    const below = await Promise.all(folders.map(async (name) => [...(await readMarkdownFolder(join(folder, name)).catch(() => new Map<string, string>()))].map(([file, content]) => [`${name}/${file}`, content] as const)));
+    const claimed = new Set([...RESERVED, ...audit.documents.map((doc) => doc.file)]);
+    return [...this.files, ...below.flat()]
+      .filter(([file]) => !claimed.has(file) && !isHandoffFile(file) && !/(?:^|\/)readme\.md$/i.test(file))
+      .map(([file, content]) => ({ file, title: parseOutline(content).title ?? "" }));
+  }
+
   /** The context and the answers are copied into other files, so damaged text must stop here. */
   private assertReadable(): void {
     for (const name of [CONTEXT_FILE, QUESTIONS_FILE]) assertReadable(this.files.get(name) ?? "", this.path(name));
@@ -333,14 +361,16 @@ export class Project {
   }
 
   private async handoffTargets(context: ProjectContext, audit: ProjectAudit) {
-    const input = {
+    const input: HandoffInput = {
       context,
       audit,
       docsPath: this.docsPath,
       hasContext: this.hasContext,
       contextFile: this.realNames.get(CONTEXT_FILE) ?? CONTEXT_FILE,
       questionsFile: this.realNames.get(QUESTIONS_FILE) ?? QUESTIONS_FILE,
-      hasQuestions: this.files.has(QUESTIONS_FILE)
+      handoffFile: this.realNames.get(HANDOFF_FILE) ?? HANDOFF_FILE,
+      hasQuestions: this.files.has(QUESTIONS_FILE),
+      otherDocuments: await this.otherDocuments(audit)
     };
     const agents = await readOptional(join(this.cwd, AGENTS_FILE));
     if (agents !== null) this.onDisk.set(AGENTS_FILE, agents);
@@ -408,6 +438,8 @@ export interface SyncReport {
   missing: string[];
   /** Parts without markers, such as whole documents from v0.2. Sync cannot update them. */
   unmanaged: { file: string; blocks: string[] }[];
+  /** Text in the context file that no field takes over. */
+  notUsed: NotUsed[];
 }
 
 /** Collects changes in memory. Nothing touches the disk before save(). */

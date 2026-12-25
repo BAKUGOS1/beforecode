@@ -9,6 +9,7 @@ import { pack } from "./pack.js";
 import { score } from "./score.js";
 import { start } from "./start.js";
 import { sync } from "./sync.js";
+import { trace } from "./trace.js";
 
 /** To add a command, write one file in this folder and list it here. The help follows on its own. */
-export const COMMANDS: Command[] = [start, sync, doctor, check, score, handoff, init, add, list, pack];
+export const COMMANDS: Command[] = [start, sync, doctor, check, score, trace, handoff, init, add, list, pack];
