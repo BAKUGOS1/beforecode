@@ -213,7 +213,7 @@ const step = await project.next();
 console.log(step.message, step.how);
 ```
 
-`audit()` gives what `check` and `doctor` show, and `next()` gives the same step as `beforecode next`. `start()`, `sync()`, `done()` and `handoff()` write files, and `{ dryRun: true }` only shows what they would write. Until version 1.0, a new minor version can change this interface.
+`audit()` gives what `check` and `doctor` show, and `next()` gives the same step as `beforecode next`. `start()`, `sync()`, `done()` and `handoff()` write files, and `{ dryRun: true }` only shows what they would write.
 
 ## Hand over to an AI agent
 
