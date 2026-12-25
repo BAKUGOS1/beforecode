@@ -3,7 +3,7 @@ import { headingKey } from "./markdown.js";
 
 /** What the headings and labels a person writes mean for the project context. */
 
-export type ListField = "users" | "features" | "outOfScope" | "tech";
+export type ListField = "users" | "features" | "outOfScope" | "tech" | "commands";
 export type TextField = Exclude<keyof ProjectContext, ListField>;
 
 export interface Field {
@@ -37,7 +37,8 @@ export const FIELDS: Field[] = [
   { key: "outOfScope", title: "Out of Scope for v1", list: true, aliases: ["out of scope", "non goals", "not included", "abhi nahi banana", "अभी नहीं बनाना"] },
   { key: "tech", title: "Tech Preferences", list: true, aliases: ["tech stack", "tech", "stack", "technology", "technologies"] },
   { key: "aiMode", title: "AI Build Mode", list: false, aliases: ["ai mode", "will an ai coding agent build this"] },
-  { key: "deadline", title: "Deadline or Launch Target", list: false, aliases: ["deadline", "timeline", "launch target", "launch date", "kab tak", "कब तक"] }
+  { key: "deadline", title: "Deadline or Launch Target", list: false, aliases: ["deadline", "timeline", "launch target", "launch date", "kab tak", "कब तक"] },
+  { key: "commands", title: "Commands", list: true, aliases: ["how to run", "setup commands"] }
 ];
 
 /** "Key Features (v1)" and "The main feature" are the same name. */

@@ -2,7 +2,7 @@ import { blockState, findBlocks, neutralize, renderBlock, replaceBlocks, type Bl
 import { UNKNOWN, formatList, formatText, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
 import { isDecided } from "./placeholder.js";
-import { COLUMNS, TABLE, isRewording, isSettledPriority, readTable, requirementColumns } from "./requirements.js";
+import { COLUMNS, TABLE, isRewording, isSettledPriority, readTable, requirementColumns, unpairedFeatures } from "./requirements.js";
 import { fingerprint, normalizeNewlines, squash } from "./text.js";
 
 const DIVIDER = `|${COLUMNS.map(() => "---").join("|")}|`;
@@ -44,6 +44,12 @@ export interface RequirementConflict {
   priority: string;
 }
 
+/** A feature with a row became out of scope, and these rows may describe it in other words. */
+export interface Reworded {
+  features: string[];
+  rows: RequirementConflict[];
+}
+
 export interface SyncResult {
   content: string;
   /** Blocks that received a new value. */
@@ -53,6 +59,7 @@ export interface SyncResult {
   /** Things a person has to look at. */
   notes: string[];
   conflicts: RequirementConflict[];
+  reworded?: Reworded;
 }
 
 /** The managed blocks that a document from this template should have, but does not. */
@@ -75,13 +82,14 @@ export function syncDocument(markdown: string, context: ProjectContext): SyncRes
   const replacements = new Map<Block, string>();
   for (const block of findBlocks(markdown)) {
     if (block.name === TABLE) {
-      const merged = mergeTable(block, context.features.filter(isDecided));
+      const merged = mergeTable(block, context.features.filter(isDecided), context.outOfScope);
       if (merged.text) {
         replacements.set(block, merged.text);
         result.updated.push(block.name);
       }
       result.notes.push(...merged.notes);
       result.conflicts.push(...merged.conflicts);
+      if (merged.reworded) result.reworded = merged.reworded;
       continue;
     }
     const value = blockValue(block.name, context);
@@ -141,13 +149,14 @@ interface MergedTable {
   text?: string;
   notes: string[];
   conflicts: RequirementConflict[];
+  reworded?: Reworded;
 }
 
 /**
  * The requirements table is shared: BeforeCode adds rows, the person fills them in.
  * The marker remembers which features already have a row, so a reworded row is not added twice.
  */
-function mergeTable(block: Block, features: string[]): MergedTable {
+function mergeTable(block: Block, features: string[], outOfScope: string[]): MergedTable {
   const lines = block.body.split("\n");
   const { header, head, divider, columns, rows } = readTable(lines);
   const written = new Map(rows.filter((item) => item.text).map((item) => [featureStamp(item.text), item]));
@@ -178,7 +187,15 @@ function mergeTable(block: Block, features: string[]): MergedTable {
   const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), 0);
   const added = fresh.map((feature, index) => ({ id: requirementId(highest + index + 1), feature }));
 
-  const conflicts = stale.map(({ id, text, priority }) => ({ feature: text, id, priority }));
+  const asConflict = ({ id, text, priority }: (typeof rows)[number]): RequirementConflict => ({ feature: text, id, priority });
+  const conflicts = stale.map(asConflict);
+  // A reworded row has lost the words of its feature, but the marker still knows the feature. A row too many may be that one.
+  const excluded = new Map(outOfScope.map((item) => [featureStamp(item), item]));
+  const dropped = lost.filter((item) => excluded.has(item));
+  const planned = dropped.length ? rows.filter((item) => isDecided(item.text) && !isSettledPriority(item.priority) && !left.includes(item)) : [];
+  const spare = unpairedFeatures(planned, planned.length ? features.filter((feature) => !fresh.includes(feature)) : []);
+  const isReworded = spare.rows.length > spare.features.length;
+  const reworded = isReworded ? { reworded: { features: dropped.map((item) => excluded.get(item)!), rows: spare.rows.map(asConflict) } } : {};
   const notes: string[] = [];
   const unclear = left.filter((item) => !isSettledPriority(item.priority) || similar.includes(item)).map(({ id, text }) => ({ id, feature: text }));
   if (unclear.length) {
@@ -191,8 +208,8 @@ function mergeTable(block: Block, features: string[]): MergedTable {
   }
 
   // Forget a removed feature once its row is gone, so it gets a new row if it ever comes back.
-  const stamp = [...[...known].filter((item) => wanted.has(item) || written.has(item)), ...appeared].join(",");
-  if (stamp === [...known].join(",") && !fresh.length) return { notes, conflicts };
+  const stamp = [...[...known].filter((item) => wanted.has(item) || written.has(item) || (isReworded && excluded.has(item))), ...appeared].join(",");
+  if (stamp === [...known].join(",") && !fresh.length) return { notes, conflicts, ...reworded };
 
   if (divider === -1 && fresh.length) {
     if (head !== -1) kept.splice(head + 1, 0, `|${header.map(() => "---").join("|")}|`);
@@ -203,5 +220,5 @@ function mergeTable(block: Block, features: string[]): MergedTable {
   }
   const last = kept.findLastIndex((line) => splitRow(line) !== null);
   const body = [...kept.slice(0, last + 1), ...added.map(({ id, feature }) => requirementRow(header, id, feature)), ...kept.slice(last + 1)].join("\n");
-  return { text: renderBlock(TABLE, body, stamp), notes, conflicts };
+  return { text: renderBlock(TABLE, body, stamp), notes, conflicts, ...reworded };
 }

@@ -1,5 +1,5 @@
 import type { Command } from "../command.js";
-import { OPTIONS, auditData, gate, openProject, verdict } from "../shared.js";
+import { OPTIONS, auditData, driftLines, gate, openProject, previewSync, verdict } from "../shared.js";
 
 export const score: Command = {
   name: "score",
@@ -12,10 +12,11 @@ export const score: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
+    const preview = await previewSync(project);
     const areas = Object.entries(audit.categories).map(([name, value]) => `${name[0]!.toUpperCase()}${name.slice(1)}: ${value}%`);
     return {
-      text: [`Readiness of ${audit.label}`, "", ...areas, "", `Overall: ${audit.score}%`, verdict(project, audit), ...lines],
-      data: auditData(project, audit),
+      text: [`Readiness of ${audit.label}`, "", ...areas, "", `Overall: ${audit.score}%`, verdict(project, audit), ...driftLines(preview), ...lines],
+      data: { ...auditData(project, audit), outdated: preview.outdated, syncProblem: preview.syncProblem },
       exitCode
     };
   }

@@ -1,7 +1,8 @@
 import { CONTEXT_FILE } from "../../core/context.js";
+import { notUsedText } from "../../core/problems.js";
 import { plural } from "../../core/text.js";
 import { flag, type Command } from "../command.js";
-import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
+import { OPTIONS, openProject, sentence, writeData, writeReport } from "../shared.js";
 
 export const sync: Command = {
   name: "sync",
@@ -28,6 +29,7 @@ export const sync: Command = {
       lines.push("", "Sync cannot update these parts, because they have no BeforeCode markers. Check them by hand:");
       lines.push(...report.unmanaged.map(({ file, blocks }) => `- ${file}: ${blocks.join(", ")}`));
     }
+    if (report.notUsed.length) lines.push("", sentence(notUsedText(report.notUsed, project.path(CONTEXT_FILE))));
     if (report.missing.length) lines.push("", `Missing documents: ${report.missing.join(", ")}. Run beforecode init to add them.`);
     return { text: lines, data: { ...writeData(result), ...report } };
   }

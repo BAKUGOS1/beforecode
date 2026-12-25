@@ -159,12 +159,12 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok("handoff", "--merge");
       const agents = await box.read("AGENTS.md");
       assert.match(agents, /^# House rules\n\nUse tabs\.\n/);
-      assert.match(agents, /### Build in v1\n\n- login\n- messages/);
+      assert.match(agents, /### Build in v1\n\n- FR-001 \(Must\): login\. Done when: TBD\n- FR-002 \(Must\): messages/);
       assert.match(agents, /### Do not build in v1\n\n- payments/);
       assert.match(agents, /What user or business problem/);
       await box.edit("docs/00-project-context.md", "- messages", "- messages\n- invoices");
       await box.ok("sync");
-      assert.match(await box.read("AGENTS.md"), /- invoices/);
+      assert.match(await box.read("AGENTS.md"), /- FR-003 \(Must\): invoices/);
       assert.match(await box.ok("handoff"), /already up to date/);
     }));
 
@@ -262,7 +262,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("every command has help", () =>
     Sandbox.use(async (box) => {
       const { commands } = await box.json("help");
-      assert.equal(commands.length, 10);
+      assert.equal(commands.length, 11);
       for (const { name } of commands) {
         assert.match(await box.ok(name, "--help"), /Usage:/);
         assert.equal(await box.ok("help", name), await box.ok(name, "-h"));
@@ -286,7 +286,7 @@ describe("command line", { concurrency: 8 }, () => {
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Notes app");
       await box.finish();
-      await box.edit("docs/06-qa-test-plan.md", /## Exit Criteria[\s\S]*/, "## Exit Criteria\n\nTBD\n");
+      await box.edit("docs/06-qa-test-plan.md", /## Exit Criteria[\s\S]*/, "## Exit Criteria\n\nAll tests pass on two phones. Limits: TBD\n");
       const result = await box.json("check");
       assert.ok(result.ready && result.score >= 90 && result.score < 100, String(result.score));
       assert.match(await box.ok("check"), /1 section is still unfinished/);
@@ -472,7 +472,7 @@ describe("command line", { concurrency: 8 }, () => {
       await project.start({ ...emptyContext(), projectName: "Demo", idea: "Notes app", features: ["Search"] });
       assert.deepEqual(project.audit().missing, []);
       await project.handoff();
-      assert.match(await box.read("AGENTS.md"), /\*\*Project:\*\* Demo[\s\S]*- Search/);
+      assert.match(await box.read("AGENTS.md"), /\*\*Project:\*\* Demo[\s\S]*- FR-001 \(Must\): Search/);
       assert.equal((await project.sync()).changes.length, 0);
       const reopened = await Project.open({ cwd: box.cwd });
       assert.deepEqual(reopened.audit(), project.audit());
@@ -516,7 +516,7 @@ describe("command line", { concurrency: 8 }, () => {
       }
       await box.ok("sync");
       const { nextSteps } = await box.json("doctor");
-      assert.match(nextSteps.join("\n"), /still TBD in docs\/00-project-context\.md.*Out of Scope/);
+      assert.match(nextSteps.join("\n"), /Fill in "Out of Scope for v1" in docs\/00-project-context\.md/);
     }));
 
   test("handoff and init refuse a context that is not UTF-8", () =>

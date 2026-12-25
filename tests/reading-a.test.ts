@@ -317,7 +317,7 @@ describe("start --from", { concurrency: 4 }, () => {
       await box.ok("handoff");
       const agents = await box.read("AGENTS.md");
       assert.match(agents, /ux-flows\.md/);
-      assert.doesNotMatch(agents, /research-report\.md/);
+      assert.match(agents, /Still empty: .*research-report\.md/);
     }));
 
   test("'pata nahi' in the interview stays open", () =>
@@ -334,11 +334,11 @@ describe("start --from", { concurrency: 4 }, () => {
       await box.ok("start", "--idea", "A ledger", "--type", "small");
       await box.ok("add", "research-report");
       await box.ok("handoff");
-      assert.doesNotMatch(await box.read("AGENTS.md"), /research-report/);
+      assert.match(await box.read("AGENTS.md"), /Still empty: .*research-report\.md/);
       const name = (await box.list("docs")).find((file) => file.includes("research-report"))!;
       await box.edit(`docs/${name}`, /^(# .*\n)/, "# Research Report\n\nWe interviewed 12 shop owners in November. All of them need Hindi and offline use.\n");
       await box.ok("handoff");
-      assert.match(await box.read("AGENTS.md"), /research-report\.md/);
-      assert.match(await box.read("docs/ai-handoff.md"), /research-report\.md/);
+      assert.match(await box.read("AGENTS.md"), /\d\. `docs\/research-report\.md`/);
+      assert.match(await box.read("docs/ai-handoff.md"), /\d\. `docs\/research-report\.md`/);
     }));
 });

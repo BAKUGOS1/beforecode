@@ -41,6 +41,8 @@ export interface Question {
   /** What the person wrote, or null when the box was only ticked. */
   answer: string | null;
   answered: boolean;
+  /** True when the answer is in the project context, so its own line stays empty. */
+  inContext: boolean;
 }
 
 /** What BeforeCode writes when the project context answers a question. */
@@ -107,12 +109,13 @@ function scanQuestions(markdown: string): ParsedQuestion[] {
     const mark = MARK.exec(raw[index]!.text);
     const id = mark?.[1] ?? null;
     const spec = QUESTIONS.find((item) => (id ? item.id === id : item.text === text || item.was === text));
-    questions.push({ id, text, answer: null, answered: task ? task[1] !== " " : false, line: index, answerLine: null, start: index, end: index, hasMore: false, byContext: Boolean(mark?.[2]), spec, value: null, gap: null });
+    questions.push({ id, text, answer: null, answered: task ? task[1] !== " " : false, inContext: false, line: index, answerLine: null, start: index, end: index, hasMore: false, byContext: Boolean(mark?.[2]), spec, value: null, gap: null });
   });
 
   questions.forEach((question, position) => {
     const next = questions[position + 1];
     const answer = readAnswer(lines, question, next?.line ?? lines.length);
+    question.inContext = question.byContext || answer === POINTER;
     if (!isDecided(answer)) return;
     question.answered = true;
     if (answer === POINTER) return;
@@ -169,8 +172,10 @@ function readAnswer(lines: Line[], question: ParsedQuestion, end: number): strin
   return squash([label ?? "", ...parts].filter((part) => !isUnknown(part)).join(" "));
 }
 
-export function parseQuestions(markdown: string): Question[] {
-  return scanQuestions(markdown).map(({ id, text, answer, answered }) => ({ id, text, answer, answered }));
+export function parseQuestions(markdown: string, context: ProjectContext | null = null): Question[] {
+  return scanQuestions(markdown).map(({ id, text, answer, answered, inContext, spec }) => ({
+    id, text, answer, answered, inContext: inContext || Boolean(context && spec?.field && isSettled(context[spec.field]))
+  }));
 }
 
 /** The answer without its label. An empty first line is left out. */

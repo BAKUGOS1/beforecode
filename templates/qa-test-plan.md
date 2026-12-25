@@ -13,7 +13,7 @@ TBD
 
 ## Test Cases
 
-<!-- Include at least one test where something goes wrong -->
+<!-- Include at least one test where something goes wrong. Requirement holds ids, such as "FR-001, FR-002" -->
 
 | ID | Requirement | Scenario | Expected Result | Priority |
 |---|---|---|---|---|

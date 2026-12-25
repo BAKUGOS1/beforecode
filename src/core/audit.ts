@@ -1,9 +1,13 @@
 import type { Registry, TemplateSpec } from "./pack.js";
-import { contextGaps, type ProjectContext } from "./context.js";
+import { CONTEXT_FILE, contextGaps, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
 import { hasPlaceholder, plainLine, withoutPlaceholders } from "./placeholder.js";
+import { FIELDS } from "./headings.js";
+import { findDrift, findGaps, findProblems, type Gap, type Problem } from "./problems.js";
 import { parseQuestions, type Question } from "./questions.js";
-import { squash, words } from "./text.js";
+import { decideScope, type Scope } from "./scope.js";
+import { closest, squash, words } from "./text.js";
+import { traceProject, type Trace } from "./trace.js";
 
 export const READY_SCORE = 90;
 
@@ -20,6 +24,12 @@ export interface SectionAudit {
   status: SectionStatus;
   /** True when the text is meant to come from the project context through sync. */
   fromContext: boolean;
+  /** The heading in the context file that fills this section, such as "Out of Scope for v1" for "Non-goals". */
+  contextHeading?: string;
+  /** True when the document cannot do without this section. */
+  required: boolean;
+  /** For a missing section: a heading in the file that may be meant for it. */
+  similar?: string;
 }
 
 export interface DocumentAudit {
@@ -46,10 +56,18 @@ export interface ProjectAudit {
   openQuestions: number;
   /** Fields of the project context that are not decided yet. Empty without a context file. */
   contextGaps: string[];
+  /** What contradicts the plan. It is not ready while one is left. */
+  problems: Problem[];
+  /** What is worth a look, but does not block the start. */
+  gaps: Gap[];
+  trace: Trace;
+  /** Which requirements and features belong to v1. */
+  scope: Scope;
 }
 
 const POINTS: Record<SectionStatus, number> = { done: 1, partial: 0.5, empty: 0, missing: 0 };
 const IGNORED_SECTIONS = new Set(["source context"]);
+const NOT_NEEDED = /^\W*(?:n\/a|not applicable|not needed)\b(?!\s*\?)/i;
 
 /** Finds the file for a template: "prd.md", "05-prd.md", or one of its aliases. */
 export function findDocument(template: TemplateSpec, files: Iterable<string>): string | null {
@@ -65,6 +83,10 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const samples = boilerplate.filter((item) => typeof item === "string");
   const known = knownText(template, samples);
   const outline = parseOutline(content);
+  // "N/A, internal tool" as the whole text is a decision about the whole document.
+  const whole = outline.sections.length ? "" : stripComments(outline.preamble).map((line) => line.text).join("\n").trim();
+  if (NOT_NEEDED.test(whole) && !hasPlaceholder(whole)) return [{ title: outline.title ?? template.title, status: "done", fromContext: false, required: false }];
+
   const sections = outline.sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
   // A document without any section is judged as a whole.
   if (!outline.sections.length && !template.required.length) {
@@ -80,16 +102,69 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
     samples.some((line) => texts.has(squash(line))) ||
     (samplesOnly.size > 1 && !content.includes("<!--"));
 
-  const present = new Set(sections.map((section) => headingKey(section.title)));
-  const audits: SectionAudit[] = sections.map((section) => {
+  const audits = new Map<Section, SectionAudit>();
+  const audit = (section: Section): SectionAudit => {
     const status = isOld && samplesOnly.has(section) ? "empty" : auditSection(section, known);
-    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:/.test(line.text));
-    return { title: section.title, status, fromContext };
-  });
+    const block = status === "empty" ? section.lines.map((line) => /<!--\s*beforecode:([a-z-]+)/.exec(line.text)?.[1]).find(Boolean) : undefined;
+    const heading = block && contextHeading(block);
+    const result: SectionAudit = { title: section.title, status, fromContext: block !== undefined, required: false, ...(heading ? { contextHeading: heading } : {}) };
+    audits.set(section, result);
+    return result;
+  };
+  sections.forEach(audit);
+
+  const missing: string[] = [];
   for (const group of template.required) {
-    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing", fromContext: false });
+    const found = findRequired(group, sections, outline.preamble).map((section) => audits.get(section) ?? audit(section));
+    if (!found.length) missing.push(group[0]!);
+    // With "Goals" and "Objectives" in one file, text in one of them is enough.
+    const written = found.filter((section) => section.status !== "empty");
+    for (const section of written.length ? written : found) section.required = true;
   }
-  return audits;
+  const free = [...audits.values()].filter((section) => !section.required).map((section) => section.title);
+  return [...audits.values(), ...missing.map((title): SectionAudit => {
+    const similar = closest(title, free) ?? free.find((other) => ` ${headingKey(other)} `.includes(` ${headingKey(title)} `));
+    return { title, status: "missing", fromContext: false, required: true, ...(similar === undefined ? {} : { similar }) };
+  })];
+}
+
+/** The block "out-of-scope" is filled from "Out of Scope for v1", and "features-table" from "MVP Features". */
+function contextHeading(block: string): string | undefined {
+  const key = block.replace(/-table$/, "").replace(/-./g, (part) => part[1]!.toUpperCase());
+  return FIELDS.find((field) => field.key === key)?.title;
+}
+
+/** The sections that count as a required one: by the exact name, then by a close one, then as a "###" heading. */
+function findRequired(names: string[], sections: Section[], preamble: Line[]): Section[] {
+  const exact = new Set(names.map(headingKey));
+  const isExact = (section: Section) => exact.has(headingKey(section.title));
+  const close = new Set(names.map(closeKey));
+  const all = [
+    () => sections.filter(isExact),
+    () => sections.filter(({ title }) => close.has(closeKey(title)) || close.has(closeKey(title.split(/\s+(?:and|&)\s|\//i)[0]!))),
+    () => [preamble, ...sections.map((section) => section.lines)].flatMap((lines) => subsections(lines, exact))
+  ];
+  for (const find of all) {
+    const found = find();
+    if (found.length) return found;
+  }
+  return [];
+}
+
+/** "A. Goals (v1)" and "Goal" are the same heading as "Goals". */
+function closeKey(title: string): string {
+  const name = title.replace(/^\s*(?:[a-z]|[ivx]{1,4})[.):]\s+/i, "").replace(/[([][^()[\]]{0,80}[)\]]/g, " ");
+  return headingKey(name).replace(/(?<=\p{L}{3})s(?= |$)/gu, "");
+}
+
+function subsections(lines: Line[], keys: Set<string>): Section[] {
+  return lines.flatMap((line, index) => {
+    const heading = parseHeading(line);
+    if (!heading || !keys.has(headingKey(heading.title))) return [];
+    let end = index + 1;
+    while (end < lines.length && (parseHeading(lines[end]!)?.level ?? 7) > heading.level) end += 1;
+    return [{ ...heading, lines: lines.slice(index + 1, end) }];
+  });
 }
 
 interface KnownText {
@@ -144,11 +219,12 @@ function auditSection(section: Section, known: KnownText): SectionStatus {
   let hasHeading = false;
   let placeholder = false;
   let statusColumn = -1;
+  let criteriaColumn = -1;
 
   lines.forEach((line, index) => {
     const cells = line.code ? null : splitRow(line.text);
     if (isStructure(lines, index)) {
-      if (cells && !isDividerRow(line.text)) statusColumn = cells.findIndex((cell) => headingKey(cell) === "status");
+      if (cells && !isDividerRow(line.text)) [statusColumn, criteriaColumn] = ["status", "acceptance criteria"].map((name) => cells.findIndex((cell) => headingKey(cell) === name)) as [number, number];
       return;
     }
     if (line.code) {
@@ -166,7 +242,11 @@ function auditSection(section: Section, known: KnownText): SectionStatus {
     while (next < lines.length && !lines[next]!.text.trim()) next += 1;
     const continues = /^\s/.test(lines[next]?.text ?? "");
     if (hasPlaceholder(text) || (known.labels.has(key) && !continues)) placeholder = true;
-    if (!known.lines.has(key)) own.push(ownText(text));
+    if (!known.lines.has(key)) {
+      own.push(ownText(text));
+      // Deleting the TBD does not say how to check the requirement.
+      if (cells && criteriaColumn !== -1 && !cells[criteriaColumn]) placeholder = true;
+    }
   });
 
   const text = own.join(" ");
@@ -201,10 +281,14 @@ export interface AuditInput {
   context: ProjectContext | null;
   /** Problems with the context that only the caller can see, such as an unknown project type. */
   extraGaps?: string[];
+  /** Files one folder deeper, such as specs/login.md. They can define ids. */
+  below?: Map<string, string>;
+  /** Turns the name of a document into the path that people see. */
+  path?: (name: string) => string;
 }
 
 /** The only place where readiness is decided. check, score, doctor and handoff all use it. */
-export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [] }: AuditInput): ProjectAudit {
+export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [], below, path = (name) => name }: AuditInput): ProjectAudit {
   const spec = registry.type(type);
   const raw = new Map<DocumentAudit, number>();
   for (const template of registry.templates.values()) {
@@ -222,7 +306,7 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
       required,
       score: percent(value),
       sections,
-      untouched: sections.every((section) => section.status === "empty") && !hasOwnIntro(content, template, registry.boilerplate)
+      untouched: sections.every((section) => section.status === "empty" || section.status === "missing") && !hasOwnIntro(content, template, registry.boilerplate)
     }, value);
   }
 
@@ -235,20 +319,30 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
   }
   const score = percent(average(required.map((doc) => raw.get(doc)!)));
   const missing = required.filter((doc) => !doc.file).map((doc) => doc.template);
-  const questions = parseQuestions(files.get(questionsFile) ?? "");
+  const questions = parseQuestions(files.get(questionsFile) ?? "", context);
   const openQuestions = questions.filter((question) => !question.answered).length;
 
-  const gaps = context ? [...extraGaps, ...contextGaps(context)] : [];
+  const undecided = context ? [...extraGaps, ...contextGaps(context)] : [];
+  const claimed = documents.flatMap(({ template, file }) => (file ? [{ template, file }] : []));
+  const drift = findDrift(claimed.map((doc) => doc.file), files, context);
+  const trace = traceProject(claimed, files, below);
+  const scope = decideScope(trace, drift, context);
+  const findings = { documents, trace, drift, scope, context, contextFile: files.get(CONTEXT_FILE) ?? "", path };
+  const problems = findProblems(findings);
   return {
     type: spec.name,
     label: spec.label,
     score,
-    ready: score >= READY_SCORE && !missing.length && !openQuestions && !gaps.length,
+    ready: score >= READY_SCORE && !missing.length && !openQuestions && !undecided.length && !problems.length,
     documents,
     missing,
     categories,
     questions,
     openQuestions,
-    contextGaps: gaps
+    contextGaps: undecided,
+    problems,
+    gaps: findGaps(findings),
+    trace,
+    scope
   };
 }
