@@ -12,7 +12,11 @@ npx beforecode start --pack ./packs/health --type health
 
 The pack is saved in `.beforecoderc.json`, so later commands use it too.
 
+`pack new` makes a small pack that already works, so you can edit it step by step.
+
 ## pack.json
+
+To try this example, replace the new `packs/health/pack.json`:
 
 ```json
 {
@@ -29,7 +33,7 @@ The pack is saved in `.beforecoderc.json`, so later commands use it too.
     }
   },
   "types": {
-    "clinic": {
+    "health": {
       "label": "Clinic software",
       "bestFor": "Patient records and appointments",
       "documents": ["project-brief", "prd", "consent-plan", "qa-test-plan"],
@@ -43,7 +47,7 @@ The pack is saved in `.beforecoderc.json`, so later commands use it too.
 |---|---|
 | `category` | The area in `beforecode score` |
 | `aliases` | Other file names that count as this document |
-| `required` | Headings the document must have. A list inside the list means any one of them is enough |
+| `required` | Headings the document must have. The template must contain them too. A list inside the list means any one of them is enough |
 | `documents` | Templates in reading order, from this pack or from BeforeCode |
 | `keywords` | Whole words in the idea that suggest this type |
 | `boilerplate` | Optional. Text from older versions of your templates that must not count as real content. A line is always ignored. A list of lines is ignored only when a section holds exactly those lines in a document that was made from an old template |
@@ -52,7 +56,7 @@ A template or type with an existing name replaces the original one.
 
 ## Templates
 
-Write `TBD` where the person has to add something, and put help in an HTML comment.
+Write `TBD` where the person has to add something, and put help in an HTML comment. For the example, save this as `packs/health/consent-plan.md`:
 
 ```md
 # {{projectName}} Consent Plan
@@ -60,6 +64,12 @@ Write `TBD` where the person has to add something, and put help in an HTML comme
 ## Who gives consent
 
 <!-- The patient, a parent, or both? -->
+
+TBD
+
+## Records
+
+<!-- Where is a signed consent kept, and for how long? -->
 
 TBD
 

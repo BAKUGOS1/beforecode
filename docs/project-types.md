@@ -1,25 +1,18 @@
-# Documentation Tracks by Project Type
+# Project Types
 
-## Small App
+`beforecode start` guesses the type from the idea, and `--type` chooses it. The type decides which documents a plan must have.
 
-Project Brief, PRD, Build Plan, QA.
+| Type | Best for | Documents |
+|---|---|---|
+| `small` | Prototype or small app | project-brief, prd, build-plan, qa-test-plan |
+| `portfolio` | Portfolio or personal website | project-brief, ux-flows, ui-system, build-plan, qa-test-plan |
+| `saas` | Multi-user SaaS product | project-brief, research-report, prd, ux-flows, trd, database-schema, api-documentation, permission-matrix, qa-test-plan, implementation-plan, deployment-plan |
+| `crm` | CRM, ERP, or operations system | business-requirements, research-report, prd, srs, permission-matrix, database-schema, api-documentation, qa-test-plan, implementation-plan |
+| `ecommerce` | Store or marketplace | project-brief, research-report, business-requirements, prd, ux-flows, trd, database-schema, api-documentation, permission-matrix, qa-test-plan, deployment-plan |
+| `mobile` | Mobile application | project-brief, prd, ux-flows, api-documentation, permission-matrix, qa-test-plan, implementation-plan, deployment-plan |
+| `ai-agent` | Tool-using or autonomous AI agent | project-brief, research-report, prd, trd, database-schema, api-documentation, permission-matrix, qa-test-plan, implementation-plan, deployment-plan |
+| `opensource` | Public library, CLI, or developer tool | project-brief, prd, trd, build-plan, qa-test-plan, deployment-plan |
 
-## SaaS
+Every plan also gets the project context and the open questions. Add any other document with `beforecode add <template>`, and see all of them with `beforecode list templates`.
 
-Project Brief, Research, PRD, UX, TRD, Database, API, Permission Matrix, QA, Implementation, Deployment.
-
-## CRM / ERP
-
-BRD, process research, PRD/SRS, roles, lifecycle rules, data migration, API, audit, QA, deployment.
-
-## AI Agent
-
-Project Brief, Research, PRD, TRD, workflow, tool permissions, memory, threat model, evaluation, QA.
-
-## E-commerce
-
-Catalog, order/payment states, permissions, data, API/webhooks, fraud/security, QA, deployment.
-
-## Mobile
-
-UX flows, offline/network states, permissions, APIs, compatibility, QA, store release plan.
+Need another type? Make a [template pack](template-packs.md).

@@ -34,14 +34,7 @@ Make BeforeCode usable without manual copying from GitHub.
 
 ## Supported Project Types
 
-- small
-- portfolio
-- saas
-- crm
-- ecommerce
-- mobile
-- ai-agent
-- opensource
+See [Project types](project-types.md).
 
 ## Success Criteria
 
