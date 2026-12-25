@@ -12,17 +12,37 @@
 [![CLI test](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml/badge.svg)](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml)
 [![GitHub stars](https://img.shields.io/github/stars/BAKUGOS1/beforecode?style=social)](https://github.com/BAKUGOS1/beforecode/stargazers)
 
-**Your coding agent guesses what you did not decide.<br />BeforeCode shows you what that is, before it writes code.**
-
-[What you get](#what-you-get) · [Install](#install) · [Commands](#commands) · [Readiness](#honest-readiness) · [Project types](#project-types) · [Examples](#examples-and-references)
-
 </div>
 
----
+# BeforeCode
 
-Write one page about your idea. BeforeCode turns it into requirements, tests and tasks in Markdown and lists every open decision. Then it gives your agent one task at a time, with how to check it and what not to build.
+**BeforeCode is a free, open-source command line tool that helps you turn a one-page idea into a software plan that an AI coding agent can follow.** It puts what you already know into Markdown files for requirements, tests and tasks, and lists the questions that nobody has answered yet. You answer them, alone or with your agent. When the plan is ready, BeforeCode gives an agent such as Claude Code or Codex one task at a time and shows how to check it.
 
-No AI calls, no account, no other packages. You answer the questions. Your agent can write the rest with `npx beforecode handoff --skill`, and it must ask you instead of guessing.
+Without a plan, a coding agent guesses the decisions that you did not make.
+
+- **Use it to** prepare a product requirements document (PRD), a test plan, a task list and an `AGENTS.md` before you build an app. Larger project types also get documents such as technical requirements and a database schema.
+- **Works with** Claude Code and Codex through a skill, and with other agents that read `AGENTS.md`, such as Cursor.
+- **Runs on** your computer with Node.js 20 or later. No AI calls, no account, no other packages.
+- **Start with** `npx beforecode start`.
+
+[When to use it](#when-to-use-beforecode) · [What you get](#what-you-get) · [Install](#install) · [Commands](#commands) · [Project types](#project-types) · [Questions](#common-questions) · [Examples](#examples-and-references)
+
+## When to use BeforeCode
+
+It fits when:
+
+- You start a new app with an AI coding agent and want the plan first. This is often called spec-driven development.
+- Your agent builds the wrong thing, or more than you asked for, because the requirements are not written down.
+- You want to know which requirement has no test case or no task in the plan yet.
+- You want the CI build to fail when the plan has open questions or gaps.
+
+Use something else when:
+
+- You fix a small bug or write one function. A plan is too much for that.
+- You want a tool that invents the requirements for you. BeforeCode asks, and an answer that nobody has given stays `TBD`.
+- You want a tool that writes, runs or tests the code itself. BeforeCode only works on the plan, and it cannot force an agent to follow it.
+- You plan one feature of a large app that exists already. BeforeCode plans a whole project or its first version.
+- You need a team board with people and dates.
 
 ## What you get
 
@@ -82,15 +102,6 @@ Build only this. Run the project commands and check the acceptance criteria. The
 ```
 
 The agent reads the rest in [`AGENTS.md`](examples/saas-crm-pro/AGENTS.md): what to build, what not to build, your decisions and the questions that are still open.
-
-## Why BeforeCode?
-
-| Without BeforeCode | With BeforeCode |
-|---|---|
-| Missing decisions stay hidden | They become open questions, and nothing is invented |
-| Requirements, tests and tasks drift apart | One context file, carried over with `sync` |
-| "The docs exist" means ready | Ready means that the sections have real content |
-| The agent guesses what to build | It gets one task, how to check it, and what is not in v1 |
 
 ## Install
 
@@ -152,7 +163,7 @@ Every command accepts `--json`. Run `beforecode help <command>` for all options,
 
 All commands share one engine, so they always give the same number. A section counts only when someone wrote real content in it. Template text, `TBD` and empty tables count as nothing. A plan is not ready while a question is open or two parts contradict each other.
 
-`trace` shows what no test or task covers yet. In the CRM example every requirement has both:
+`trace` shows what no test case or task covers yet. It reads the test plan, not your test code. In the CRM example every requirement has both:
 
 ```text
 $ npx beforecode trace
@@ -168,7 +179,7 @@ To stop a build in CI while the plan is not finished:
 npx beforecode@0.4.0 check --strict
 ```
 
-BeforeCode checks what is written. It cannot judge whether the plan is good.
+BeforeCode checks its own planning documents, not other documentation in your project. It cannot judge whether the plan is good.
 
 ## Project types
 
@@ -185,12 +196,31 @@ BeforeCode checks what is written. It cannot judge whether the plan is good.
 
 Each type has its own documents, and most have their own sections, such as "Refunds and Cancellations" for a store. See [Project types](docs/project-types.md). Need another type? [Make a template pack](docs/template-packs.md) with JSON and Markdown, no code.
 
+## Common questions
+
+### Does BeforeCode use AI?
+
+No. It checks the documents with fixed rules, so the same plan always gets the same result. Your text stays on your computer unless you give it to an agent.
+
+### Does it write the PRD for me?
+
+Only the part that you already know. It creates the PRD and fills in what you wrote about your idea. Acceptance criteria, test cases and tasks start as `TBD`. A portfolio has its requirements in the project brief instead of a PRD.
+
+You write the rest, or your agent helps you. `npx beforecode handoff --skill` adds a skill, a file with instructions, that tells Claude Code or Codex to ask you instead of guessing.
+
+### Which coding agents does it work with?
+
+`npx beforecode handoff` writes `AGENTS.md` from your plan, not from your code. Codex, Cursor and other agents read this file. The option `--skill` adds a skill for Claude Code and Codex. If your project has a `CLAUDE.md`, add a line with `@AGENTS.md` to it, so that Claude Code reads the plan too.
+
+### Can I use it in a project that already has code?
+
+Yes. Run `npx beforecode start` in the project folder. It adds the planning documents and does not read or change your code. If you already have an `AGENTS.md`, `npx beforecode handoff --merge` adds the plan to it and keeps your text.
+
 ## Safety defaults
 
 - Existing files are not replaced unless you pass `--force`, and old versions are saved in `.beforecode/backups/`.
 - `--dry-run` shows every change without writing.
 - Nothing is written outside the project folder.
-- What nobody has decided is written as `TBD`.
 
 ## Examples and references
 
@@ -200,11 +230,6 @@ Each type has its own documents, and most have their own sections, such as "Refu
 - [Use it as a library](docs/cli-usage.md#use-it-as-a-library) in an editor plugin or your own tool
 - [Changelog](CHANGELOG.md) and [roadmap](docs/cli-roadmap.md)
 - [Contributing](CONTRIBUTING.md), [support](SUPPORT.md) and [security](SECURITY.md)
-
-## Requirements
-
-- Node.js 20 or later
-- No other packages are installed
 
 ## License
 
