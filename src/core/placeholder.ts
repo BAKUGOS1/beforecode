@@ -21,11 +21,12 @@ const OPENERS = [
   // "To be confirmed by the host" describes the product. "To be confirmed, ask Ravi" does not.
   new RegExp(`${START}to be confirmed(?![\\p{L}\\p{N}])(?!\\s+by\\s+(?:the|an?)\\s)`, "iu"),
   new RegExp(`${START}TODO(?![\\p{L}\\p{N}])(?!\\s+(?:${TODO_PRODUCTS})(?![\\p{L}\\p{N}]))`, "u"),
-  // "Not sure, ask Ravi" is open. "Not sure what to cook?" can be the idea itself.
-  new RegExp(`${START}(?:${UNSURE})(?:!?\\s*$|\\s*[,.;:(–—-])`, "iu"),
-  new RegExp(`${START}(?:not (?:yet )?decided(?![\\p{L}\\p{N}])|(?:still )?undecided (?:about|between|if|on|whether|which)\\s)`, "iu"),
-  // "[Describe the goals here]" is a prompt that nobody replaced. A link or a checkbox is not.
-  /^\s*\[[^\s[\]]+\s[^[\]]+\]\s*$/,
+  // "Not sure, ask Ravi" is open. "Not sure what to cook?" can be the idea itself, and "Undecided: shown in grey" explains a word.
+  new RegExp(`${START}(?:${UNSURE})(?:!?\\s*$|\\s*[,.;(]|\\s*[:–—-]\\s*ask(?![\\p{L}\\p{N}]))`, "iu"),
+  // "Undecided about dinner? The app picks" is a pitch: the question has an answer behind it.
+  new RegExp(`${START}(?:not (?:yet )?decided(?![\\p{L}\\p{N}])(?!(?: yet)?\\s*[:–—-])|(?:still )?undecided (?:about|between|if|on|whether|which)\\s)(?![^.!?]*\\?\\s*\\p{L})`, "iu"),
+  // "[Describe the goals]" is a prompt that nobody replaced. "[Add entry]" is a button and "[Priya Sharma]" a name.
+  /^\s*\[(?:(?:describe|explain|insert|fill in|your|(?:add|enter|give|list|name|write) (?:your|the))\s[^[\]]+|(?!click|tap|press)[^[\]]+\shere)\]\s*$/i,
   /^\s*\?+\s*$/
 ];
 

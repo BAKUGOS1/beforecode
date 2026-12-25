@@ -30,6 +30,8 @@ export interface DocumentAudit {
   required: boolean;
   score: number;
   sections: SectionAudit[];
+  /** True when the file says nothing beyond its template, also above the first section. */
+  untouched: boolean;
 }
 
 export interface ProjectAudit {
@@ -61,12 +63,7 @@ export function findDocument(template: TemplateSpec, files: Iterable<string>): s
 
 export function auditDocument(content: string, template: TemplateSpec, boilerplate: (string | string[])[] = []): SectionAudit[] {
   const samples = boilerplate.filter((item) => typeof item === "string");
-  const lines = [...template.content.split(/\r?\n/), ...samples];
-  const known: KnownText = {
-    lines: new Set(lines.map(comparable).filter(Boolean)),
-    // "- Login: TBD" leaves "- Login:" behind when only the TBD is deleted. That is still a gap.
-    labels: new Set(lines.filter((line) => hasPlaceholder(line) && !line.startsWith("#")).map(comparable).filter((line) => /\p{L}/u.test(line)))
-  };
+  const known = knownText(template, samples);
   const outline = parseOutline(content);
   const sections = outline.sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
   // A document without any section is judged as a whole.
@@ -98,6 +95,21 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
 interface KnownText {
   lines: Set<string>;
   labels: Set<string>;
+}
+
+function knownText(template: TemplateSpec, samples: string[]): KnownText {
+  const lines = [...template.content.split(/\r?\n/), ...samples];
+  return {
+    lines: new Set(lines.map(comparable).filter(Boolean)),
+    // "- Login: TBD" leaves "- Login:" behind when only the TBD is deleted. That is still a gap.
+    labels: new Set(lines.filter((line) => hasPlaceholder(line) && !line.startsWith("#")).map(comparable).filter((line) => /\p{L}/u.test(line)))
+  };
+}
+
+function hasOwnIntro(content: string, template: TemplateSpec, boilerplate: (string | string[])[]): boolean {
+  const known = knownText(template, boilerplate.filter((item) => typeof item === "string"));
+  const intro = stripComments(parseOutline(content).preamble).map((line) => comparable(line.text));
+  return intro.some((line) => /[\p{L}\p{N}]/u.test(line) && !known.lines.has(line));
 }
 
 function matchesGroup(section: Section, groups: Set<string>[]): boolean {
@@ -199,7 +211,8 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
     const required = spec.documents.includes(template.name);
     const file = findDocument(template, files.keys());
     if (!file && !required) continue;
-    const sections = file ? auditDocument(files.get(file) ?? "", template, registry.boilerplate) : [];
+    const content = file ? files.get(file) ?? "" : "";
+    const sections = file ? auditDocument(content, template, registry.boilerplate) : [];
     const value = average(sections.map((section) => POINTS[section.status]));
     raw.set({
       template: template.name,
@@ -208,7 +221,8 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
       file,
       required,
       score: percent(value),
-      sections
+      sections,
+      untouched: sections.every((section) => section.status === "empty") && !hasOwnIntro(content, template, registry.boilerplate)
     }, value);
   }
 

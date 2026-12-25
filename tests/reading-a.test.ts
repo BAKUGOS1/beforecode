@@ -144,13 +144,125 @@ test("undecided text inside a sentence is seen", () => {
   assert.deepEqual(["Not decided yet, ask Ravi", "[Describe the goals of the project here]", "Database: Postgres or Mongo, to be decided", "Not needed?", "None", "Not needed for v1"].map(status), ["empty", "empty", "partial", "partial", "done", "done"]);
 });
 
+test("a scope label ends the one above it, with or without an empty line", () => {
+  const khata = parseIdeaDetails("# Khata\n\nA ledger for small shops.\n\nProblem: owners forget who owes them money\nUsers: shop owners\nMust have: add an entry, send a reminder\nNice to have: online payments, SMS alerts");
+  assert.deepEqual([khata.context.problem, khata.context.users, khata.context.features], ["owners forget who owes them money", ["shop owners"], ["add an entry", "send a reminder"]]);
+  assert.deepEqual(khata.notUsed, [{ section: "Nice to have", text: "online payments, SMS alerts" }]);
+  assert.equal(khata.context.idea, "A ledger for small shops.\n\n## Nice to have\n\nonline payments, SMS alerts");
+
+  const moscow = parseIdeaDetails("Must have: login\nShould have: reports\nCould have: themes, dark mode\nWon't have: invoicing");
+  assert.deepEqual([moscow.context.features, moscow.context.outOfScope], [["login"], ["invoicing"]]);
+  assert.deepEqual(moscow.notUsed.map(({ section, text }) => [section, text]), [["Should have", "reports"], ["Could have", "themes, dark mode"]]);
+
+  for (const last of ["Later: payments, SMS", "**Later:** payments, SMS", "Later:\n- payments\n- SMS", "Budget: 5000", "I want this before Diwali."]) {
+    const { context } = parseIdeaDetails(`Features:\n- login\n- reports\n${last}`);
+    assert.deepEqual(context.features, ["login", "reports"], last);
+    assert.match(context.idea, /payments|5000|Diwali/, last);
+  }
+  // The same lines below a heading.
+  const below = features("Must have: login, reports\nNice to have: payments\nNot in v1: SMS");
+  assert.deepEqual([below.context.features, below.context.outOfScope], [["login", "reports"], ["SMS"]]);
+  assert.deepEqual(below.notUsed, [{ section: "Features / Nice to have", text: "payments" }]);
+  assert.deepEqual(features("- login\n- reports\nLater: payments").context.features, ["login", "reports"]);
+});
+
+test("a label does not swallow the sentences below it", () => {
+  const read = (text: string) => parseIdeaDocument(text);
+  const open = read("An app.\nUsers: not sure\nBudget: 5000 rupees\nTech: not decided\nMust run on old phones");
+  assert.deepEqual([open.users, open.tech, open.idea], [[], [], "An app.\nBudget: 5000 rupees\nMust run on old phones"]);
+  const diwali = read("An app for my uncle.\nDeadline: Diwali\nIt must work offline and in Hindi, because he has no internet in the shop.\nBudget: 5000");
+  assert.deepEqual([diwali.deadline, diwali.idea], ["Diwali", "An app for my uncle.\nIt must work offline and in Hindi, because he has no internet in the shop.\nBudget: 5000"]);
+  const story = read("Users: shop owners\nThey write udhaar by hand and forget who paid.\nI want this before Diwali.");
+  assert.deepEqual([story.users, story.idea], [["shop owners"], "They write udhaar by hand and forget who paid.\nI want this before Diwali."]);
+  // The same without a value: several sentences are not a list, and an empty form is not an answer.
+  const prose = read("Users:\nshop owners\nThey write udhaar by hand and forget who paid.");
+  assert.deepEqual([prose.users, prose.idea], [[], "Users:\nshop owners\nThey write udhaar by hand and forget who paid."]);
+  const form = read("Users:\nDeadline:\n\nAn app for my uncle.");
+  assert.deepEqual([form.users, form.deadline, form.idea], [[], "", "An app for my uncle."]);
+
+  assert.deepEqual(read("Users:\nshop owners\ntheir staff\n\nMore.").users, ["shop owners", "their staff"]);
+  assert.deepEqual(read("Deadline:\nDiwali\nIt must work offline.").deadline, "Diwali");
+  assert.deepEqual(read("Features:\n\n- Login\n- Users: add and remove staff\n  Note: only owners\n- Reports").features, ["Login", "Users: add and remove staff Note: only owners", "Reports"]);
+  assert.deepEqual(read("- Users: shop owners and\n  their staff\n- Deadline: Diwali").users, ["shop owners and their staff"]);
+  assert.equal(read("Problem: people forget at\n10:30 what they owe,\nfor example: rent\nBudget: 5000").problem, "people forget at\n10:30 what they owe,");
+});
+
+test("every usual way to say 'not in v1' keeps an item out of v1", () => {
+  const excluded = ["Won't have this time", "Wont have", "Won’t do", "Won't have for now", "Won't have in v1", "Non-goals", "Not included", "Not in scope", "Excluded", "Do not build", "Don't build", "Not building in v1", "Not in v1.0", "Not planned for v1", "Abhi nahi chahiye", "अभी नहीं चाहिए"];
+  const later = ["Phase 10", "Phase II", "Phase two", "Second version", "v1.1", "Version 1.2", "v2.0", "Phase 2.1: Payments", "Later on", "Future work", "Future roadmap", "Roadmap", "Deferred", "Deferred to v2", "Postponed", "Parked"];
+  for (const title of [...excluded, ...later]) {
+    for (const heading of [`### ${title}`, `***${title}***`]) {
+      const { context, notUsed } = features(`- Login\n\n${heading}\n\n- Invoicing`);
+      const isExcluded = excluded.includes(title);
+      assert.deepEqual([context.features, context.outOfScope, notUsed.length], [["Login"], isExcluded ? ["Invoicing"] : [], isExcluded ? 0 : 1], heading);
+    }
+  }
+  const saved = renderContextDocument({ ...emptyContext(), features: ["Login"] }).replace("- Login", "- Login\n\n### Won't have this time\n\n- Invoicing");
+  assert.deepEqual([parseContextDocument(saved).features, parseContextDocument(saved).outOfScope], [["Login"], ["Invoicing"]]);
+  // These name features of the first version.
+  const real = ["Do not disturb mode", "Excluded days calendar", "Phase 1: 3 screens", "Phase 1. 3 screens", "v1.0", "Roadmap board", "Parked car finder", "Second version check"];
+  for (const title of real) assert.deepEqual(features(`### ${title}\n\n### Login`).context.features, [title, "Login"], title);
+});
+
+test("a list of features comes before a note about the first version", () => {
+  const read = (text: string) => parseIdeaDocument(`# Khata\n\nA ledger.\n\n${text}`);
+  const list = "## Core features\n\n- Add an entry\n- Send a reminder\n\n";
+  const note = read(`${list}## MVP\n\nReady in six weeks with two people.`);
+  assert.deepEqual(note.features, ["Add an entry", "Send a reminder"]);
+  assert.match(note.idea, /## MVP\n\nReady in six weeks with two people\.$/);
+  // A real MVP list is the smaller scope, so it still wins.
+  assert.deepEqual(read(`${list}## MVP\n\n- Add an entry`).features, ["Add an entry"]);
+  assert.deepEqual(read(`${list}## MVP\n\nAdd an entry, print it`).features, ["Add an entry", "print it"]);
+  assert.deepEqual(read(`${list}## Must have\n\nLogin with a phone code`).features, ["Login with a phone code"]);
+  // In the context file the official heading always wins.
+  const saved = `${renderContextDocument({ ...emptyContext(), features: [] }).replace(/## MVP Features\n\n- TBD/, "## MVP Features\n\nLogin with a phone code")}\n## Requirements\n\n- Old phones\n- Hindi\n`;
+  assert.deepEqual(parseContextDocument(saved).features, ["Login with a phone code"]);
+});
+
+test("the project name and type need an exact heading and one value", () => {
+  for (const title of ["Names", "Types", "Name", "Type", "Deadlines"]) {
+    const { context, notUsed } = parseIdeaDetails(`# Khata\n\nA ledger.\n\n## ${title}\n\n- Cash\n- Credit`);
+    assert.deepEqual([context.projectName, context.projectType, context.deadline], ["Khata", "", ""], title);
+    assert.equal(context.idea, `A ledger.\n\n## ${title}\n\n- Cash\n- Credit`, title);
+    assert.deepEqual(notUsed, [{ section: title, text: "- Cash\n- Credit" }], title);
+  }
+  const named = parseIdeaDocument("# Notes\n\n## Name\n\nKhata\n\n## Type\n\ncrm");
+  assert.deepEqual([named.projectName, named.projectType], ["Khata", "crm"]);
+});
+
+test("the only '#' above '##' sections is the title, whatever stands before it", () => {
+  for (const top of ["> Notes from the call on 3 December", "Draft v1", "---"]) {
+    const { context, notUsed } = parseIdeaDetails(`${top}\n\n# LeadDesk\n\nCRM for small sales teams.\n\n## Problem\n\nLeads get lost`);
+    assert.deepEqual([context.projectName, context.problem, notUsed], ["LeadDesk", "Leads get lost", []], top);
+    assert.ok(context.idea.startsWith(top) && context.idea.endsWith("CRM for small sales teams."), top);
+  }
+  assert.equal(parseIdeaDocument("> Notes\n\n# LeadDesk\n\nA CRM.").projectName, "LeadDesk");
+  assert.equal(parseIdeaDocument("Draft\n\n# Kab chahiye\n\nx\n\n# Paisa\n\ny").projectName, "");
+});
+
+test("buttons, names and explained words are not undecided", () => {
+  for (const text of ["- [Add entry]", "- [See reports]", "| Home | [Add entry] |", "- Owner: [Priya Sharma]", "[Click here]", "- No idea - the user sees an empty page", "- Don't know: a third answer next to Yes and No", "- Undecided: voters who have not chosen are shown in grey", "- Not decided: requests that wait for the owner", "Undecided about dinner? The app picks a restaurant for you"]) {
+    assert.deepEqual([hasPlaceholder(text), isDecided(text)], [false, true], text);
+  }
+  for (const text of ["[Your company name]", "[Insert goal]", "[Goals go here]", "- [List your users]", "Not sure - ask Ravi", "Not sure (ask Ravi)", "No idea; Ravi knows", "Undecided about the price", "Undecided between two plans?", "Not decided - ask Ravi", "Not decided by the client yet"]) {
+    assert.equal(hasPlaceholder(text), true, text);
+  }
+});
+
 test("one word with two meanings does not decide the project type", () => {
   const cases: [string, string][] = [
     ["Store and share recipes with family", "small"],
     ["A tool that leads kids through math lessons", "small"],
     ["Store photos offline on Android", "mobile"],
     ["Track leads and deals for a sales team", "crm"],
-    ["A shop with a checkout", "ecommerce"]
+    ["A shop with a checkout", "ecommerce"],
+    ["Online store for handmade soap", "ecommerce"],
+    ["An online shop for my sister's pickles", "ecommerce"],
+    ["A shop for second-hand books with home delivery", "ecommerce"],
+    ["Shopify store clone", "ecommerce"],
+    ["Lead management tool", "crm"],
+    ["App to manage leads", "crm"],
+    ["Deal tracker for real estate brokers", "crm"]
   ];
   for (const [idea, type] of cases) assert.equal(detectType(idea, registry).type, type, idea);
   assert.deepEqual(detectType("Track leads and deals", registry).matched, ["lead", "deal"]);
@@ -161,6 +273,10 @@ test("hostile text is still read quickly", () => {
   parseList("1,22,".repeat(20_000));
   parseIdeaDocument(`${"Users: ".repeat(20_000)}\n${"- a\n\n".repeat(20_000)}`);
   parseIdeaDocument(`# K\n\n## Features\n\n${`### ${"later not in v1 ".repeat(2_000)}x\n`.repeat(20)}`);
+  const words = ["not included in v1", "won't have this time", "excluded for now", "roadmap", "phase 2.1", "deferred to"];
+  for (const word of words) features(`### ${`${word} `.repeat(5_000)}x`);
+  parseIdeaDocument("Users:\nDeadline:\n\n".repeat(20_000) + "Users:\n- a\n\n".repeat(20_000) + "Users:\na.\nb.\n".repeat(5_000));
+  hasPlaceholder(`undecided about ${"a ".repeat(50_000)}`);
   for (const text of ["[".repeat(50_000), `[a ${"b ".repeat(50_000)}`, ", ".repeat(50_000), "not ".repeat(20_000)]) hasPlaceholder(text);
   assert.ok(Date.now() - started < 3_000, `${Date.now() - started} ms`);
 });
@@ -192,9 +308,9 @@ describe("start --from", { concurrency: 4 }, () => {
   test("the hint about a wrong type works", () =>
     Sandbox.use(async (box) => {
       await box.write("idea.md", IDEA);
-      assert.match(await box.ok("start", "--from", "idea.md", "--dry-run"), /guessed from "shop", "cart", use --type to change it/);
+      assert.match(await box.ok("start", "--from", "idea.md", "--dry-run"), /guessed from "online shop", "shop", "cart", use --type to change it/);
       const out = await box.ok("start", "--from", "idea.md");
-      assert.match(out, /guessed from "shop", "cart"\. To change it, edit Project Type in docs\/00-project-context\.md, then run beforecode init\)/);
+      assert.match(out, /guessed from "online shop", "shop", "cart"\. To change it, edit Project Type in docs\/00-project-context\.md, then run beforecode init\)/);
       await box.edit("docs/00-project-context.md", "\necommerce\n", "\nmobile\n");
       await box.ok("init");
       assert.deepEqual((await box.json("check")).missing, []);
@@ -211,5 +327,18 @@ describe("start --from", { concurrency: 4 }, () => {
       assert.doesNotMatch(saved, /not sure|pata nahi|no idea|dont know|decide nahi/);
       assert.match(saved, /## Project Name\n\nUntitled Project/);
       assert.match(await box.read("docs/01-open-questions.md"), /\[ \] Who are the primary/);
+    }));
+
+  test("an optional document with text above its first section is in the reading order", () =>
+    Sandbox.use(async (box) => {
+      await box.ok("start", "--idea", "A ledger", "--type", "small");
+      await box.ok("add", "research-report");
+      await box.ok("handoff");
+      assert.doesNotMatch(await box.read("AGENTS.md"), /research-report/);
+      const name = (await box.list("docs")).find((file) => file.includes("research-report"))!;
+      await box.edit(`docs/${name}`, /^(# .*\n)/, "# Research Report\n\nWe interviewed 12 shop owners in November. All of them need Hindi and offline use.\n");
+      await box.ok("handoff");
+      assert.match(await box.read("AGENTS.md"), /research-report\.md/);
+      assert.match(await box.read("docs/ai-handoff.md"), /research-report\.md/);
     }));
 });

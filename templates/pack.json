@@ -220,7 +220,7 @@
         "qa-test-plan",
         "implementation-plan"
       ],
-      "keywords": ["crm", "erp", "sales pipeline", "lead?", "deal?", "customer relationship"]
+      "keywords": ["crm", "erp", "sales pipeline", "sales team", "lead management", "lead tracker", "lead tracking", "manage leads", "deal tracker", "lead?", "deal?", "customer relationship"]
     },
     "ecommerce": {
       "label": "E-commerce or marketplace",
@@ -238,7 +238,7 @@
         "qa-test-plan",
         "deployment-plan"
       ],
-      "keywords": ["shop?", "store?", "marketplace", "ecommerce", "e-commerce", "cart", "checkout"]
+      "keywords": ["online store", "online shop", "web store", "web shop", "webshop", "shopify", "shop?", "store?", "sell?", "home delivery?", "marketplace", "ecommerce", "e-commerce", "cart", "checkout"]
     },
     "mobile": {
       "label": "Mobile app",

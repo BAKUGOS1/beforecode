@@ -13,7 +13,7 @@ import {
   type Section
 } from "./markdown.js";
 import { neutralize } from "./blocks.js";
-import { FIELDS, findField, meansFirstVersion, postponed, type Field, type ListField, type TextField } from "./headings.js";
+import { FIELDS, findField, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
 import { isDecided, isUnknown, startsUndecided } from "./placeholder.js";
 import { squash } from "./text.js";
 
@@ -180,6 +180,25 @@ function listColumn(columns: string[], kind: ListField): number {
   return named ?? Math.max(0, keys.findIndex((key) => !/^(?:id|no|nr|priority|status|phase|layer|area|)$/.test(key)));
 }
 
+interface Label {
+  title: string;
+  value: string;
+  bullet: boolean;
+  bold: boolean;
+  /** False for "10:30" and "https://". */
+  spaced: boolean;
+}
+
+const LABEL = /^ {0,3}([-*+]\s+)?(\*{1,3}|_{1,3}|)(?![#>|])([^:*_]{1,60})(?::\2|\2\s*:)(.*)$/;
+
+/** Reads "Title: value", "**Title:** value" or "- Title: value". */
+function readLabel(line: Line): Label | null {
+  const match = line.code ? null : LABEL.exec(line.text);
+  if (!match) return null;
+  const [, bullet, marks, title, value] = match;
+  return { title: title!.trim(), value: value!.trim(), bullet: bullet !== undefined, bold: marks !== "", spaced: /^(?:\s|$)/.test(value!) };
+}
+
 interface Group {
   title: string;
   level: number;
@@ -190,7 +209,7 @@ interface Group {
 function groupHeading(line: Line): { level: number; title: string } | null {
   const heading = parseHeading(line);
   if (heading || line.code || BULLET.test(line.text)) return heading;
-  const label = /^ {0,3}(?:(\*\*|__)([^*_]+)\1:?|([^:]{1,60}):)\s*$/.exec(line.text);
+  const label = /^ {0,3}(?:(\*{1,3}|_{1,3})([^*_]+)\1:?|([^:]{1,60}):)\s*$/.exec(line.text);
   return label ? { level: 7, title: (label[2] ?? label[3]!).replace(/:\s*$/, "") } : null;
 }
 
@@ -205,6 +224,16 @@ function splitLater(lines: Line[]): { now: Line[]; later: Group[] } {
       open = postponed(heading.title) ? { ...heading, lines: [] } : null;
       if (open) later.push(open);
       if (open || meansFirstVersion(heading.title)) continue;
+    }
+    // "Nice to have: payments" is a group on one line.
+    const label = open ? null : readLabel(line);
+    if (label?.value && !label.bullet && postponed(label.title)) {
+      later.push({ title: label.title, level: 7, lines: [{ text: label.value, code: false }] });
+      continue;
+    }
+    if (label?.value && !label.bullet && meansFirstVersion(label.title)) {
+      now.push({ text: label.value, code: false });
+      continue;
     }
     (open?.lines ?? now).push(line);
   }
@@ -255,12 +284,20 @@ function report(section: string, left: Leftover[]): NotUsed[] {
   return left.filter(({ text }) => hasOwnText(text)).map(({ heading, text }) => ({ section: heading ? `${section} / ${heading}` : section, text }));
 }
 
+/** "MVP: ready in six weeks" talks about the first version. It does not list what is in it. */
+function isVersionNote({ title, lines }: Section): boolean {
+  return /\bmvp\b/i.test(title) && !lines.some((line) => BULLET.test(line.text)) && parseListSection(lines, "features").items.length < 2;
+}
+
 /** Picks one section for each field: the closest name wins, then the first one. */
 function chooseSections(sections: Section[]): Map<Section, Field> {
   const best = new Map<Field, { section: Section; rank: number }>();
   for (const section of sections) {
     const match = findField(section.title);
-    if (match && match.rank < (best.get(match.field)?.rank ?? Infinity)) best.set(match.field, { section, rank: match.rank });
+    if (!match) continue;
+    // The official heading always wins. After it, a list of features comes before a note.
+    const rank = match.rank && isVersionNote(section) ? match.rank + 100 : match.rank;
+    if (rank < (best.get(match.field)?.rank ?? Infinity)) best.set(match.field, { section, rank });
   }
   return new Map([...best].map(([field, { section }]) => [section, field]));
 }
@@ -294,39 +331,88 @@ function frontMatterLength(lines: Line[]): number {
   return lines[0]?.text.trim() === "---" ? lines.findIndex((line, index) => index > 0 && line.text.trim() === "---") + 1 : 0;
 }
 
-/** Front matter, HTML and badges above the title do not count as text. */
+/** Front matter, HTML, badges, quotes and lines of dashes above the title do not count as text. */
 function hasIntro(lines: Line[]): boolean {
-  return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:<|!\[|\[!\[)/.test(line.text));
+  return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:[<>]|!\[|\[!\[)/.test(line.text) && !DIVIDER.test(line.text));
 }
 
-const LABEL = /^ {0,3}([-*+]\s+)?(\*\*|__|)([^:*_]{1,60})(?::\2|\2\s*:)(.*)$/;
+/** "## Name" with several names below it is a list of ideas, not the name. */
+function isOneValue(section: Section): boolean {
+  const key = findField(section.title)?.field.key;
+  return (key !== "projectName" && key !== "projectType") || section.lines.filter((line) => line.text.trim()).length === 1;
+}
+
+/**
+ * Finds where the text of a label ends. Null means that the lines below it are no value for it.
+ * A value on the same line is complete. Only Problem and Idea go on as a paragraph.
+ */
+function labelEnd(lines: Line[], start: number, label: Label): number | null {
+  const field = findField(label.title)?.field;
+  const isProse = field?.key === "idea" || field?.key === "problem";
+  const isList = field?.list ?? true;
+  // "Users: not sure" must not take the next line as its answer.
+  if (label.value && (isUnknown(label.value) || !(isProse || label.bullet))) return start;
+  let end = start;
+  let gap = false;
+  let hasText = label.value !== "";
+  let hasList = false;
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (!line.text.trim() && !line.code) {
+      gap = true;
+      continue;
+    }
+    const indented = line.code || /^\s/.test(line.text);
+    const isItem = indented || BULLET.test(line.text) || splitRow(line.text) !== null;
+    if (!(hasList && indented) && endsLabel(line, isList)) break;
+    if (label.bullet && !indented) break;
+    if (!label.bullet) {
+      // "Users:" followed by an empty line is often just not filled in, but "**Users:**" is a heading.
+      if (isItem ? gap && hasText && !hasList : gap ? hasText || !label.bold : hasList && !isProse) break;
+      if (hasText && !isList && !isProse) break;
+    }
+    end = index + 1;
+    gap = false;
+    hasText = true;
+    hasList ||= isItem;
+  }
+  // Several lines of prose below "Users:" are a story, not a list of users.
+  const isStory = field?.list && !label.value && !hasList && end - start > 1 && lines.slice(start, end).some((line) => /[.!?।](?:\s|$)/.test(line.text));
+  return isStory ? null : end;
+}
+
+/** A heading, a line of dashes or the next "Label: value" ends the text of a label. */
+function endsLabel(line: Line, isList: boolean): boolean {
+  if (parseHeading(line) || (!line.code && DIVIDER.test(line.text))) return true;
+  const label = readLabel(line);
+  if (!label) return false;
+  // "- Users: add and remove them" can be an item in a list of features.
+  if (label.bullet) return !isList && namesPart(label.title);
+  // "Budget: 5000" is a label too, but "money, for example: 500" is a sentence and "10:30" is a time.
+  return namesPart(label.title) || (label.spaced && /^[^\s,]+(?: [^\s,]+){0,2}$/.test(label.title));
+}
 
 /** Reads "Problem: ..." lines as small sections, but only when the label is a name we know. */
 function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
   const sections: Section[] = [];
-  const start = frontMatterLength(lines);
-  const rest = lines.slice(0, start);
-  let open: { lines: Line[]; bullet: boolean; hasText: boolean; hasList: boolean } | null = null;
-  let afterGap = false;
-  for (const line of lines.slice(start)) {
-    const blank = !line.text.trim();
-    const label = line.code ? null : LABEL.exec(line.text);
-    if (label && findField(label[3]!)) {
-      const value = label[4]!.trim();
-      open = { lines: [{ text: value, code: false }], bullet: label[1] !== undefined, hasText: value !== "", hasList: false };
-      sections.push({ title: label[3]!.trim(), level: 3, lines: open.lines });
-    } else {
-      const indented = /^\s/.test(line.text);
-      const isItem = indented || BULLET.test(line.text);
-      // A bullet owns the indented lines below it. A plain label owns the paragraph or list that follows.
-      if (open && !blank && (parseHeading(line) || DIVIDER.test(line.text) || (open.bullet ? !indented : open.hasText && afterGap && !(open.hasList && isItem)))) open = null;
-      (open?.lines ?? rest).push(line);
-      if (open && !blank) {
-        open.hasText = true;
-        open.hasList ||= isItem;
-      }
+  let index = frontMatterLength(lines);
+  const rest = lines.slice(0, index);
+  while (index < lines.length) {
+    const label = readLabel(lines[index]!);
+    const end = label && namesPart(label.title) ? labelEnd(lines, index + 1, label) : null;
+    if (!label || end === null) {
+      rest.push(lines[index]!);
+      index += 1;
+      continue;
     }
-    afterGap = blank;
+    const below = lines.slice(index + 1, end);
+    const value = { text: label.value, code: false };
+    // The lines below "- Users: owners and" only continue it, unless they are a list.
+    const isWrapped = label.bullet && label.value && below.every((line) => line.text.trim() && !line.code && !BULLET.test(line.text));
+    sections.push({ title: label.title, level: 3, lines: isWrapped ? [{ ...value, text: squash(linesToText([value, ...below])) }] : [value, ...below] });
+    index = end;
+    // The label is taken out, so the empty lines around it become one gap.
+    while (!rest.at(-1)?.text.trim() && index < lines.length && !lines[index]!.text.trim()) index += 1;
   }
   return { sections, rest };
 }
@@ -345,8 +431,10 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   const preamble = stripComments(outline.preamble);
   const headed = [...outline.sections];
   let { title } = outline;
-  // "# Problem", or a heading below the first text, starts a section. It does not name the project.
-  if (title !== null && (findField(title) || hasIntro(preamble.slice(0, outline.titleAt)))) {
+  // The only "#" above "##" sections is the title, whatever stands before it.
+  const isTop = headed.length > 0 && headed.every((section) => section.level === 2);
+  // "# Problem", or one of several headings below the first text, starts a section. It does not name the project.
+  if (title !== null && (findField(title) || (!isTop && hasIntro(preamble.slice(0, outline.titleAt))))) {
     headed.unshift({ title, level: 1, lines: preamble.splice(outline.titleAt) });
     title = null;
   }
@@ -370,7 +458,7 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   if (intro) rest.push(intro);
 
   // An empty "Features" heading must not hide the "Must have" list below it.
-  const chosen = chooseSections(sections.filter((section) => !isUnknown(linesToText(section.lines))));
+  const chosen = chooseSections(sections.filter((section) => !isUnknown(linesToText(section.lines)) && isOneValue(section)));
   for (const section of sections) {
     const text = linesToText(section.lines);
     const known = findField(section.title)?.field;

@@ -61,21 +61,43 @@ export interface FieldMatch {
 const EXACT = new Map<string, FieldMatch>();
 const LOOSE = new Map<string, FieldMatch>();
 for (const field of FIELDS) {
+  // "Names" and "Types" are lists of something else, so a short value needs its exact name.
+  const allowsLoose = field.list || field.key === "problem";
   [field.title, ...field.aliases].forEach((name, rank) => {
     EXACT.set(headingKey(name), { field, rank });
-    if (!LOOSE.has(looseKey(name))) LOOSE.set(looseKey(name), { field, rank: rank + 50 });
+    if (allowsLoose && !LOOSE.has(looseKey(name))) LOOSE.set(looseKey(name), { field, rank: rank + 50 });
   });
 }
 
-const FIRST_VERSION = "(?:v1|mvp|version 1|(?:first|this) (?:version|release))";
-const NOT_FIRST = `not (?:(?:included|planned) )?(?:in|for|part of) (?:the )?${FIRST_VERSION}|out of scope|won t(?: have)?|abhi nahin?|${FIRST_VERSION} (?:me|mein) nahin?|अभी नहीं`;
-const LATER = `later|future|someday|backlog|stretch goals?|nice to haves?|good to haves?|could(?: have)?|not (?:now|yet)|next (?:version|release|phase)|after (?:the )?(?:launch|v1|mvp)|post (?:launch|mvp)|(?:phase|v|version|release|milestone) ?[2-9]|baad (?:me|mein)|बाद में|${NOT_FIRST}`;
+function matchName(title: string): FieldMatch | undefined {
+  return EXACT.get(headingKey(title)) ?? LOOSE.get(looseKey(title));
+}
+
+/*
+ * The patterns below read a heading word by word. A word may appear in only one of them,
+ * otherwise a long heading could be matched in too many ways and would take very long.
+ */
+const FIRST_VERSION = "(?:v1(?:p0)?|mvp|version 1|(?:first|this) (?:version|release))";
+const NOT_FIRST = [
+  `(?:excluded|exclusions|not (?:included|planned|needed|building|doing)|(?:do not|don t) (?:build|do|include)|(?:won ?t|will not)(?: (?:have|do|build|include))?)(?: this time| for now| (?:in|for|from) (?:the )?${FIRST_VERSION})?`,
+  `(?:not (?:in|for|part of)|out of) (?:the )?(?:scope|${FIRST_VERSION})`,
+  `${FIRST_VERSION} (?:me|mein) nahin?|abhi nahin?(?: (?:chahiye|banana|karna))?|अभी नहीं(?: (?:चाहिए|बनाना|करना))?`
+].join("|");
+const NUMBERED = "(?:phase|v|version|release|milestone) ?";
+/** 2 and up, or a small release after the first one. "1p1" is how postponed() writes 1.1. */
+const NOT_ONE = "(?:1p[1-9]\\d*|(?:[2-9]|[1-9]\\d)(?:p(?:\\d+|x))?)";
+const LATER = [
+  "later(?: on)?|future|someday|roadmap|backlog|deferred|postponed|parked|stretch goals?|nice to haves?|good to haves?|could(?: have)?|not (?:now|yet)",
+  "(?:next|second|third) (?:version|release|phase|milestone)|after (?:the )?(?:launch|v1|mvp)|post (?:launch|mvp)",
+  `${NUMBERED}(?:${NOT_ONE}|two|three|four|ii|iii|iv)|baad (?:me|mein)|बाद में`,
+  NOT_FIRST
+].join("|");
 /** Words that add nothing to "later", as in "Ideas for later". */
-const AROUND = "and|or|for|in|the|maybe|possible|planned|other|if|time|permits|features?|ideas?|items?|things|scope|versions|releases|improvements?|enhancements?|additions|plans?";
+const AROUND = "and|or|for|in|to|the|maybe|possible|planned|other|if|time|permits|features?|ideas?|items?|things|scope|work|versions|releases|improvements?|enhancements?|additions|plans?";
 
 const ONLY_LATER = new RegExp(`^(?:(?:${AROUND}) )*(?:${LATER})(?: (?:${AROUND}|${LATER}))*$`);
 const SAYS_NOT_FIRST = new RegExp(`(?:^| )(?:${NOT_FIRST})(?= |$)`);
-const SECOND_PHASE = /^(?:phase|v|version|release|milestone) ?[2-9](?= |$)/;
+const SECOND_PHASE = new RegExp(`^${NUMBERED}${NOT_ONE}(?= |$)`);
 
 export interface Postponed {
   /** The heading says nothing else, so it is not the name of a feature. */
@@ -89,17 +111,26 @@ export interface Postponed {
  * "Future value calculator" is a feature and gives null.
  */
 export function postponed(title: string): Postponed | null {
-  const key = headingKey(title);
+  // Every name of "Out of Scope" also works inside the list of features.
+  if (matchName(title)?.field.key === "outOfScope") return { only: true, excluded: true };
+  // The dot in "v1.1" is part of the number, but the one in "Phase 1. 3 screens" is not.
+  const name = title.replace(/(\b(?:v|version|phase|release|milestone) ?\d+)\.(?=[\dx])/gi, "$1p");
+  const key = headingKey(name);
   const only = ONLY_LATER.test(key);
-  const partly = SECOND_PHASE.test(key) || title.split(/[:;,()]|\s[-–—]\s/).some((part) => ONLY_LATER.test(headingKey(part)));
+  const partly = SECOND_PHASE.test(key) || name.split(/[:;,()]|\s[-–—]\s/).some((part) => ONLY_LATER.test(headingKey(part)));
   return only || partly ? { only, excluded: only && SAYS_NOT_FIRST.test(key) } : null;
 }
 
 /** The field a heading or label stands for. */
 export function findField(title: string): FieldMatch | undefined {
-  const match = EXACT.get(headingKey(title)) ?? LOOSE.get(looseKey(title));
+  const match = matchName(title);
   if (match || !postponed(title)?.excluded) return match;
   return { field: FIELDS.find((field) => field.key === "outOfScope")!, rank: 99 };
+}
+
+/** True when "Title: ..." starts a part of its own: a field, or a scope such as "Nice to have". */
+export function namesPart(title: string): boolean {
+  return findField(title) !== undefined || postponed(title) !== null || /^should(?: have)?$/.test(headingKey(title));
 }
 
 /** "Must have" inside the list of features only repeats what the list already says. */
