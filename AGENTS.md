@@ -30,7 +30,7 @@ To try the CLI by hand, run `npm run build`, go to an empty folder outside this 
 - Plans made with an older version keep working without edits.
 - Write a failing test first. Put it in `tests/<topic>.test.ts`.
 - Keep functions small. Comments are short and say why. Messages are simple English and name the next step.
-- Update the documentation with the code. `tests/docs.test.ts` fails when a link, a command, a table of commands or project types, or the pack example is wrong.
+- Update the documentation with the code. `tests/docs.test.ts` fails when a link, a command, a table of commands or project types, or the pack example is wrong. It reads only pages that Git tracks, so run `git add` for a new page first.
 
 ## Never
 

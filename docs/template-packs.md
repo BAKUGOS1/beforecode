@@ -6,11 +6,7 @@ A pack adds project types and documents to BeforeCode. It is a folder with one `
 
 ```bash
 npx beforecode pack new ./packs/health
-npx beforecode pack check ./packs/health
-npx beforecode start --pack ./packs/health --type health
 ```
-
-The pack is saved in `.beforecoderc.json`, so later commands use it too.
 
 `pack new` makes a small pack that already works, so you can edit it step by step.
 
@@ -80,6 +76,19 @@ TBD
 
 - `{{projectName}}` and `{{projectType}}` work anywhere in the text.
 - A block must be alone on its line, and `beforecode sync` keeps it up to date: `idea`, `problem`, `users`, `features`, `features-table`, `out-of-scope`, `tech`, `ai-mode`, `deadline`.
+
+## Use it
+
+Check the pack after every change, then start a plan with it:
+
+```bash
+npx beforecode pack check ./packs/health
+npx beforecode start --pack ./packs/health --type health
+```
+
+The pack is saved in `.beforecoderc.json`, so later commands use it too.
+
+For a plan that already exists, set `Project Type` to `health` in `docs/00-project-context.md`, then run `npx beforecode init --pack ./packs/health`. Run `npx beforecode init` again whenever the pack gets a new document. Your own files stay as they are.
 
 ## Share one
 

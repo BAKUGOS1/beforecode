@@ -13,6 +13,8 @@
 | `ai-agent` | Tool-using or autonomous AI agent | project-brief, research-report, prd, trd, database-schema, api-documentation, permission-matrix, qa-test-plan, implementation-plan, deployment-plan |
 | `opensource` | Public library, CLI, or developer tool | project-brief, prd, trd, build-plan, qa-test-plan, deployment-plan |
 
-Every plan also gets the project context and the open questions. Add any other document with `beforecode add <template>`, and see all of them with `beforecode list templates`.
+`beforecode start` also creates the project context and the open questions. `beforecode init` creates only the documents in the table.
+
+Add any other document with `beforecode add <template>`, and see all of them with `beforecode list templates`.
 
 Need another type? Make a [template pack](template-packs.md).

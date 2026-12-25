@@ -4,7 +4,7 @@ Thanks for improving BeforeCode.
 
 ## Setup
 
-You need Node.js 20 or later. Then run:
+You need Node.js 20 or later and a Git clone. In a copy without Git, most tests of the documentation are skipped. Then run:
 
 ```bash
 npm ci
@@ -21,7 +21,7 @@ Maintainers may use a lightweight direct-to-main workflow for small verified cha
 ## Quality rules
 
 - Keep Markdown readable and structured.
-- Update affected docs with each feature. `npm test` checks the links, commands, project types and the pack example in them.
+- Update affected docs with each feature. `npm test` checks the links, commands, project types and the pack example in every page that Git tracks, so run `git add` for a new page first.
 - Prefer practical examples over abstract filler.
 - Add or update tests for CLI behavior.
 - Do not overwrite user files by default in CLI behavior.

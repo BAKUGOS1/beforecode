@@ -39,7 +39,7 @@ Lead captured
 ## What This Example Teaches
 
 - How to define multi-tenant SaaS scope before coding.
-- How to connect PRD requirements to database and API design.
+- How much detail the PRD, database, and API documents need.
 - How to document archive-first delete, ownership, duplicate checks, and role access.
 - How to prepare QA tests that map to real workflows.
 - How to give AI coding agents safe implementation boundaries.

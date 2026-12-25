@@ -1,6 +1,6 @@
 # Example Quality Standard
 
-This is the bar for every new example in this folder. The three hand-written packs are older than it and do not meet the first part.
+This is the bar for every new example in this folder. The three hand-written packs are older than this standard and do not meet it.
 
 ## Made With BeforeCode
 
