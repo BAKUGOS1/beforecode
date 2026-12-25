@@ -1,12 +1,12 @@
 # Example Quality Standard
 
-This is the bar for every new example in this folder. The three hand-written packs are older than this standard and do not meet it.
+This is the bar for every new example in this folder. [SaaS CRM Pro](saas-crm-pro/README.md) meets it. The two hand-written packs are older and do not.
 
 ## Made With BeforeCode
 
 - Create the plan with `beforecode start` and keep the file names of the CLI.
-- Answer the open questions, or move them to a later version, until `beforecode doctor` says the plan is ready.
-- Run `beforecode handoff`, and commit `.beforecoderc.json` and `AGENTS.md` with the documents.
+- Answer the open questions, or move them to a later version, until `beforecode check --strict` passes.
+- Run `beforecode handoff`, and commit `idea.md`, `.beforecoderc.json` and `AGENTS.md` with the documents.
 - Add a `README.md` that says what the product is and which document to read first.
 
 ## Depth
