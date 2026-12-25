@@ -583,7 +583,9 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
       notUsed.push(...report(section.title, left));
       if (isSettled(context[field.key])) understood.push({ field: field.title, heading: section.title });
     } else if (question && fitsAnswer(section.lines)) {
-      answers.set(question.id, [...(answers.get(question.id) ?? []), { heading: section.title, text }]);
+      const parts = answers.get(question.id) ?? [];
+      parts.push({ heading: section.title, text });
+      answers.set(question.id, parts);
       if (isDecided(text)) understood.push({ field: question.title, heading: section.title });
     } else {
       keep(section, text);

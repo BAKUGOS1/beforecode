@@ -92,7 +92,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok(...EXAMPLE);
       await box.edit("docs/00-project-context.md", "Client Portal", "Portal Two");
       await box.edit("docs/00-project-context.md", "\nsaas\n", "\ncrm\n");
-      assert.match(await box.ok("sync"), /Missing documents: business-requirements, srs/);
+      assert.match(await box.ok("sync"), /Missing documents: business-requirements\. /);
       const config = JSON.parse(await box.read(".beforecoderc.json"));
       assert.deepEqual([config.projectName, config.projectType], ["Portal Two", "crm"]);
     }));

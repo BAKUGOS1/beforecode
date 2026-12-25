@@ -5,10 +5,14 @@ import { joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
 
-interface QuestionSpec {
+/** A question that a project type adds. Its answer is the block "answer-<id>". */
+export interface TypeQuestion {
   id: string;
   group: string;
   text: string;
+}
+
+interface QuestionSpec extends TypeQuestion {
   /** The wording of v0.2, so older files are recognised. */
   was?: string;
   /** The field of the project context that answers the question. */
@@ -52,17 +56,20 @@ export type Answers = ReadonlyMap<string, string>;
 export interface QuestionsInput {
   /** Answers that are known from the start, such as a section of the idea file. */
   answers?: Answers;
+  /** Questions that only this project type asks. */
+  extra?: TypeQuestion[];
 }
 
 /** Lists every question. The ones the context answers are ticked, so they can open again later. */
-export function renderQuestionsDocument(context: ProjectContext, { answers = new Map() }: QuestionsInput = {}): string {
+export function renderQuestionsDocument(context: ProjectContext, { answers = new Map(), extra = [] }: QuestionsInput = {}): string {
+  const all: QuestionSpec[] = [...QUESTIONS, ...extra];
   const parts = [
     "# Open Questions",
     "Answer these before serious implementation starts, so nobody has to invent the answer. " +
       "Write the answer in place of TBD, or tick the box once it is settled somewhere else."
   ];
-  for (const group of new Set(QUESTIONS.map((question) => question.group))) {
-    const questions = QUESTIONS.filter((question) => question.group === group).map(({ id, text, field }) => {
+  for (const group of new Set(all.map((question) => question.group))) {
+    const questions = all.filter((question) => question.group === group).map(({ id, text, field }) => {
       const answer = field ? (isSettled(context[field]) ? POINTER : UNKNOWN) : answers.get(id) ?? UNKNOWN;
       return `- [${isDecided(answer) ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
     });

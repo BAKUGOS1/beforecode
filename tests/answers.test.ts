@@ -216,6 +216,14 @@ test("answers from an idea file read back exactly as they were written", () => {
   }
 });
 
+test("thousands of answers and commands are read quickly", () => {
+  const started = Date.now();
+  parseIdeaDocument("## Security\n\n- x\n".repeat(20_000));
+  parseIdeaDocument(`## Setup\n\n${"make a ".repeat(5_000)}\n\n${"## Setup\n\nnpm ci \\\n".repeat(1_000)}`);
+  collectAnswers(renderQuestionsDocument(context(), { answers: new Map([["limits", "- x\n".repeat(20_000).trim()]]) }));
+  assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms`);
+});
+
 test("the interview asks for goals and says how it read an answer that sounds undecided", () =>
   Sandbox.use(async (box) => {
     const { out, code, err } = await box.answer(["Demo", "Bills", "friends", "not sure", "Nobody forgets a bill", "", "TBD, ask Ravi", "", "", "", ""], "start");

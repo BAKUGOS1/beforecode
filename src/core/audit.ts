@@ -1,4 +1,5 @@
 import type { Registry, TemplateSpec } from "./pack.js";
+import { neutralize } from "./blocks.js";
 import { contextGaps, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
 import { hasPlaceholder, plainLine, withoutPlaceholders } from "./placeholder.js";
@@ -53,12 +54,27 @@ const IGNORED_SECTIONS = new Set(["source context"]);
 
 /** Finds the file for a template: "prd.md", "05-prd.md", or one of its aliases. */
 export function findDocument(template: TemplateSpec, files: Iterable<string>): string | null {
-  const names = [...files].sort();
-  for (const wanted of [template.file, ...template.aliases]) {
-    const match = names.find((name) => name.toLowerCase().replace(/^\d+[-_]/, "") === wanted.toLowerCase());
-    if (match) return match;
-  }
-  return null;
+  return findDocuments(template, files)[0] ?? null;
+}
+
+/** The same, but a repeatable template has many files, such as "decision-record-002-use-postgres.md". */
+export function findDocuments(template: TemplateSpec, files: Iterable<string>): string[] {
+  const names = [...files].sort().map((name) => ({ name, key: name.toLowerCase().replace(/^\d+[-_]/, "") }));
+  const wanted = [template.file, ...template.aliases].map((file) => file.toLowerCase());
+  const exact = wanted.flatMap((file) => names.filter(({ key }) => key === file));
+  if (!template.repeatable) return exact.slice(0, 1).map(({ name }) => name);
+  const others = names.filter(({ key }) => wanted.some((file) => key.startsWith(file.replace(/\.md$/, "-"))));
+  return [...exact, ...others].map(({ name }) => name);
+}
+
+/** Every document that counts for a type. A template without a file is there once, with null. */
+function listDocuments(templates: TemplateSpec[], files: Map<string, string>): { template: TemplateSpec; file: string | null }[] {
+  return templates.flatMap<{ template: TemplateSpec; file: string | null }>((template) => {
+    const found = findDocuments(template, files.keys());
+    if (!found.length) return [{ template, file: null }];
+    // Ten files called "Decision Record" say nothing, so each one goes by its own title.
+    return found.map((file) => ({ template: template.repeatable ? { ...template, title: neutralize(parseOutline(files.get(file)!).title || template.title) } : template, file }));
+  });
 }
 
 export function auditDocument(content: string, template: TemplateSpec, boilerplate: (string | string[])[] = []): SectionAudit[] {
@@ -207,9 +223,8 @@ export interface AuditInput {
 export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [] }: AuditInput): ProjectAudit {
   const spec = registry.type(type);
   const raw = new Map<DocumentAudit, number>();
-  for (const template of registry.templates.values()) {
+  for (const { template, file } of listDocuments(registry.templatesFor(spec.name), files)) {
     const required = spec.documents.includes(template.name);
-    const file = findDocument(template, files.keys());
     if (!file && !required) continue;
     const content = file ? files.get(file) ?? "" : "";
     const sections = file ? auditDocument(content, template, registry.boilerplate) : [];

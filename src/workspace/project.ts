@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { BeforeCodeError } from "../errors.js";
-import { auditProject, findDocument, type ProjectAudit } from "../core/audit.js";
-import { appendText, blockState, findBlocks, renderBlock, replaceBlocks } from "../core/blocks.js";
+import { auditProject, findDocument, findDocuments, type ProjectAudit } from "../core/audit.js";
+import { appendText, blockState, findBlocks, neutralize, renderBlock, replaceBlocks } from "../core/blocks.js";
 import {
   CONTEXT_FILE,
   DEFAULT_NAME,
@@ -13,10 +13,11 @@ import {
 } from "../core/context.js";
 import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff } from "../core/handoff.js";
-import type { Registry } from "../core/pack.js";
+import type { Registry, TemplateSpec } from "../core/pack.js";
 import { QUESTIONS_FILE, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers } from "../core/questions.js";
 import { missingBlocks, renderTemplate, syncDocument } from "../core/template.js";
 import { isDecided } from "../core/placeholder.js";
+import { squash, words } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
 import {
   CONFIG_FILE,
@@ -52,6 +53,11 @@ export interface WriteOptions {
 export interface StartOptions extends WriteOptions {
   /** Answers to open questions that are known already, by the id of the question. */
   answers?: Answers | undefined;
+}
+
+export interface AddOptions extends WriteOptions {
+  /** Only for a repeatable template: what this one is about. */
+  title?: string | undefined;
 }
 
 export interface WriteResult {
@@ -182,7 +188,7 @@ export class Project {
 
     const plan = new Plan(this);
     plan.write(CONTEXT_FILE, renderContextDocument(context), force);
-    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context, { answers }), force);
+    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context, { answers, extra: this.registry.type(context.projectType).questions }), force);
     this.planDocuments(plan, context, force);
     const result = await plan.save({ projectName: context.projectName, projectType: context.projectType }, dryRun);
     return { ...result, context, detection };
@@ -213,11 +219,23 @@ export class Project {
     return plan.save({ projectName: context.projectName, projectType: context.projectType }, dryRun);
   }
 
-  async add(templateName: string, { force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
+  /** Adds one document. A repeatable one, such as a decision record, takes a title and gets the next number. */
+  async add(templateName: string, { force, dryRun, title }: AddOptions = {}): Promise<WriteResult> {
     this.assertReadable();
-    const template = this.registry.template(templateName);
+    const template = this.registry.templateFor(this.type, templateName);
     const plan = new Plan(this);
-    plan.write(findDocument(template, this.files.keys()) ?? template.file, renderTemplate(template.content, this.namedContext(), plan.answers), force);
+    const content = renderTemplate(template.content, this.namedContext(), plan.answers);
+    if (title !== undefined) {
+      const name = squash(title);
+      plan.write(numberedFile(template, name, this.files.keys()), content.replace(/^# .*$/m, (line) => `${line}: ${neutralize(name)}`), force);
+      return plan.save(null, dryRun);
+    }
+    const [existing, ...others] = findDocuments(template, this.files.keys());
+    // With several records, --force would have to guess which one to replace.
+    if (template.repeatable && existing && (!force || others.length)) {
+      throw new BeforeCodeError("FILE_EXISTS", `${this.path(existing)} already exists.`, `Give the next one a title, for example: beforecode add ${template.name} "Use Postgres"`);
+    }
+    plan.write(existing ?? template.file, content, force);
     return plan.save(null, dryRun);
   }
 
@@ -260,7 +278,7 @@ export class Project {
     const audit = this.auditFiles(type.name, plan.files, context);
     report.missing = audit.missing;
     for (const doc of audit.documents) {
-      const blocks = doc.file ? missingBlocks(this.registry.template(doc.template).content, plan.files.get(doc.file)!) : [];
+      const blocks = doc.file ? missingBlocks(this.registry.templateFor(type.name, doc.template).content, plan.files.get(doc.file)!) : [];
       if (blocks.length) report.unmanaged.push({ file: this.path(doc.file!), blocks });
     }
     for (const target of await this.handoffTargets(context, audit)) {
@@ -361,7 +379,7 @@ export class Project {
     const offset = plan.files.has(CONTEXT_FILE) ? 3 : 1;
     const { answers } = plan;
     this.registry.type(context.projectType).documents.forEach((name, index) => {
-      const template = this.registry.template(name);
+      const template = this.registry.templateFor(context.projectType, name);
       const file = findDocument(template, this.files.keys()) ?? `${String(index + offset).padStart(2, "0")}-${template.file}`;
       plan.write(file, renderTemplate(template.content, context, answers), force);
     });
@@ -398,6 +416,16 @@ export class Project {
   configChanges(saved: Pick<Config, "projectName" | "projectType">): FileChange[] {
     return configChange({ ...this.config, ...saved }, this.rawConfig);
   }
+}
+
+/** "decision-record-002-use-postgres.md". A document without a number counts as the first one. */
+function numberedFile(template: TemplateSpec, title: string, files: Iterable<string>): string {
+  const slug = [...words(title.toLowerCase()).join("-")].slice(0, 60).join("").replace(/-$/, "");
+  if (!template.repeatable) throw new BeforeCodeError("USAGE", `There can be only one ${template.title} in a plan.`);
+  if (!slug) throw new BeforeCodeError("USAGE", `The title "${title}" needs letters or digits.`);
+  const found = findDocuments(template, files);
+  const highest = Math.max(found.length, ...found.map((name) => Number(/-(\d{1,6})(?:-|\.md$)/i.exec(name)?.[1] ?? 0)));
+  return template.file.replace(/\.md$/i, `-${String(highest + 1).padStart(3, "0")}-${slug}.md`);
 }
 
 export type HandoffState = "none" | "other" | "plan";

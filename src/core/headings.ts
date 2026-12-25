@@ -85,6 +85,8 @@ for (const field of FIELDS) {
   });
 }
 
+const QUESTION_NAMES = new Map(ANSWERS.flatMap(({ id, title, names }) => names.map((name) => [looseKey(name), { id, title }] as const)));
+
 function matchName(title: string): FieldMatch | undefined {
   return EXACT.get(headingKey(title)) ?? LOOSE.get(looseKey(title));
 }
@@ -146,7 +148,7 @@ export function findField(title: string): FieldMatch | undefined {
 
 /** The open question that a heading of an idea file answers. */
 export function findQuestion(title: string): { id: string; title: string } | undefined {
-  return ANSWERS.find(({ names }) => names.some((name) => looseKey(name) === looseKey(title)));
+  return QUESTION_NAMES.get(looseKey(title));
 }
 
 /** True when "Title: ..." starts a part of its own: a field, or a scope such as "Nice to have". */
