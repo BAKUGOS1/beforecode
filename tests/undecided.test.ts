@@ -29,7 +29,7 @@ test("a doubt in a comma list stays with the item before it, and no word is lost
 test("a doubt with its own words stays with the item too", () => {
   assert.deepEqual(parseList("Login, chat, not sure yet if we need it, export"), ["Login", "chat, not sure yet if we need it", "export"]);
   assert.equal(isDecided("chat, not sure yet if we need it"), false);
-  assert.equal(isDecided("People stand at the gate, not sure which slot is free"), true);
+  for (const text of ["People stand at the gate, not sure which slot is free", "We lose orders every day, not sure if we sent the bill"]) assert.equal(isDecided(text), true, text);
 });
 
 test("an answer that tells the product to ask is a decision, and a tick makes any answer final", () => {
@@ -65,6 +65,7 @@ test("a bold line above its text is a heading, like the bold headings around it"
   assert.deepEqual(bold.context.users, ["Shop owners"]);
   assert.match(bold.context.idea, /\*\*Solution\*\*\nAn app that reminds them\n[^]*\*\*Budget\*\*\n5000 rupees/);
   assert.deepEqual(parseIdeaDocument("**Users**\n\n**Notes**\nKeep it cheap\n").users, []);
+  for (const label of ["**Features**", "Features:", "**Features:**"]) assert.equal(parseIdeaDocument(`${label}\n- Login\n  **By phone**\n- Chat\n- Bills\n`).features.length, 3, label);
   const stacked = parseIdeaDetails("**Users**\n**Shop owner**\n**Helper**\n");
   assert.deepEqual([stacked.context.idea, stacked.notUsed[0]!.section], ["**Users**\n**Shop owner**\n**Helper**", "Users"]);
   const plain = parseIdeaDocument("Users:\nShop owners\n**Budget**\n5000\n");
@@ -80,6 +81,10 @@ test("a ticked answer is final, and sync never drops a part of it", () => {
   assert.deepEqual([parseContextDocument(tech.content).tech, tech.notes], [["maybe React"], []]);
   assert.equal(parseQuestions(question("features", "yes", "x"))[0]!.answer, null, "nobody can build a yes");
 
+  const twice = "## Problem\n\nMoney is lost (not sure)\n";
+  const same = moveAnswers(twice, question("problem", "Money is lost (not sure)", "x"));
+  assert.deepEqual([same.content, /still read as open/.test(same.notes.join())], [twice, true]);
+
   // A file from 0.2 has no comments, so the tick of sync has to add one.
   const old = "- [ ] Which features are mandatory for the first launch?\n  - Answer: chat, not sure\n";
   const settled = settleQuestions(old, features).content;
@@ -89,7 +94,7 @@ test("a ticked answer is final, and sync never drops a part of it", () => {
 });
 
 test("a roadmap that also names the first version is not called 'later'", () => {
-  for (const line of ["After the MVP:\n- pay online", "- Phase 2: pay after the first release is live", "- v1.1: export", "- Phase 10: pay"]) assert.equal(withoutPostponed(`Billing app.\n\n## Roadmap\n\n${line}`).now, "Billing app.", line);
+  for (const line of ["After the MVP:\n- pay online", "v1 ke baad:\n- pay", "Phase 1 ke baad:\n- pay", "Version 1 is live. Next:\n- pay", "- Phase 2: pay after the first release is live", "- v1.1: export", "- Phase 10: pay"]) assert.equal(withoutPostponed(`Billing app.\n\n## Roadmap\n\n${line}`).now, "Billing app.", line);
   for (const line of ["1. MVP: login", "| v1 | login |", "- Login (phase 1)", "### Phase 1\n\nlogin", "- **Phase 1** login", "- Now: login", "First release - login"]) assert.equal(withoutPostponed(`Billing app.\n\n## Roadmap\n\n${line}`).later, "", line);
   const roadmap = "Billing app.\n\n## Roadmap\n\n- Phase 1: login\n- Phase 2: pay";
   assert.deepEqual(withoutPostponed(roadmap), { now: roadmap, later: "" });

@@ -262,7 +262,7 @@ export function isMarkedDone({ status }: Pick<TracedTask, "status">): boolean {
 
 /** Nobody plans to do it in v1. Docs/cli-usage.md lists these words. "Backlog" and "Not yet" are still to do. */
 function isDropped({ status }: TracedTask): boolean {
-  return /^[^\p{L}\p{N}]*(?:cancell?ed|dropped|skipped|won['’]?t(?: (?:do|have|fix))?|later|(?:phase|version|v) ?(?:[2-9]|two|three)|v?1\.[1-9]|obsolete|removed|deferred|postponed|parked|out of scope|not (?:needed|planned|in (?:v1|scope|(?:the )?mvp))|(?:after|post)[ -](?:the )?(?:launch|mvp|v1)|next (?:release|version|phase)|future|nice[ -]to[ -]haves?|n\/a)(?![\p{L}\p{N}])/iu.test(plainLine(status));
+  return /^[^\p{L}\p{N}]*(?:cancell?ed|dropped|skipped|won['’]?t(?: (?:do|have|fix))?|later|(?:phase|version|v) ?(?:[2-9]|two|three)|v1\.[1-9]|obsolete|removed|deferred|postponed|parked|out of scope|not (?:needed|planned|in (?:v1|scope|(?:the )?mvp))(?! yet)|(?:after|post)[ -](?:the )?(?:launch|mvp|v1)|next (?:release|version|phase)|future|nice[ -]to[ -]haves?|n\/a)(?![\p{L}\p{N}])/iu.test(plainLine(status));
 }
 
 function isParked({ status }: TracedTask): boolean {

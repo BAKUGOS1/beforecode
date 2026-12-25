@@ -356,6 +356,10 @@ export function moveAnswers(contextDocument: string, questions: string): MovedAn
       result.notes.push(`${why} into ${CONTEXT_FILE}`);
       continue;
     }
+    if (value !== null && isSameValue(context[spec.field], value)) {
+      result.notes.push(`${CONTEXT_FILE} already holds the answer to "${text}", but its words still read as open. Write there what is decided`);
+      continue;
+    }
     const content = value && setContextField(result.content, spec.field, value);
     if (!content) {
       result.notes.push(`copy the answer to "${text}" into ${CONTEXT_FILE} by hand, because sync cannot move it without losing something`);

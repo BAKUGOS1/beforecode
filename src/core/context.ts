@@ -305,8 +305,8 @@ function splitLater(lines: Line[]): { now: Line[]; later: Group[] } {
 }
 
 const STEP_ONE = "(?:phase|version|release|milestone|step|v) ?(?:1|one|i)";
-/** "- Phase 1: login", "| v1 | login |" and "- Login (phase 1)", but not "After the MVP" or "when the first release is live". */
-const FIRST_STEP = new RegExp(`(?:^[^\\p{L}\\p{N}]*(?:\\d+[.)]\\s[^\\p{L}\\p{N}]*)?|[(|:–—]\\s*|\\s-\\s+)(?:${STEP_ONE}(?![\\p{L}\\p{N}]|\\.\\d)|(?:the )?(?:first|this) (?:version|release|phase)|mvp|now)(?=[*_]*\\s*(?:$|[:|),.–—-]))|^[^\\p{L}\\p{N}]*${STEP_ONE}[*_]* [\\p{L}(]`, "iu");
+/** "- Phase 1: login", "| v1 | login |" and "- Login (phase 1)", but not "After the MVP", "v1 ke baad" or "when the first release is live". */
+const FIRST_STEP = new RegExp(`(?:^[^\\p{L}\\p{N}]*(?:\\d+[.)]\\s[^\\p{L}\\p{N}]*)?|[(|:–—]\\s*|\\s-\\s+)(?:${STEP_ONE}(?![\\p{L}\\p{N}]|\\.\\d)|(?:the )?(?:first|this) (?:version|release|phase)|mvp|now)(?=[*_]*\\s*(?:$|[:|),.–—-]))|^[^\\p{L}\\p{N}]*${STEP_ONE}[*_]* (?!(?:ke|is|के) )[\\p{L}(]`, "iu");
 
 /** True when a roadmap also says what comes now, such as "Phase 1: login". */
 function namesFirstVersion(lines: Line[], start: number, level: number): boolean {
@@ -496,7 +496,7 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
     const indented = line.code || /^\s/.test(line.text);
     const isItem: boolean = indented || BULLET.test(line.text) || splitRow(line.text) !== null || (isGrouped && hasList && !gap && isBoldText(line));
     if (!(hasList && indented) && endsLabel(line, isList)) break;
-    if (startsBoldPart(line, label) && (label.alone || (isList && hasText && !isGrouped))) break;
+    if (!(hasList && indented) && startsBoldPart(line, label) && (label.alone || (isList && hasText && !isGrouped))) break;
     if (label.bullet && !indented) break;
     if (!label.bullet) {
       // "Users:" followed by an empty line is often just not filled in, but "**Users:**" is a heading.

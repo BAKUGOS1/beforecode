@@ -40,7 +40,7 @@ const OPENERS = [
 ];
 
 /** "Postgres or Mongo, to be decided", "Chat (not sure)", "PDF bill?? pata nahi" and "Chat, not sure if we need it" */
-const ENDS_OPEN = new RegExp(`(?:[,:;(–—?]|\\s-)\\s*(?:(?:${MARKS}|${TO_BE} ${DECIDED}|${UNSURE})\\)?|not (?:sure|decided)(?: yet)? (?:if|whether) (?:i|we) [^,;:.!?]{0,120})[.!\\s]*$`, "iu");
+const ENDS_OPEN = new RegExp(`(?:[,:;(–—?]|\\s-)\\s*(?:(?:${MARKS}|${TO_BE} ${DECIDED}|${UNSURE})\\)?|not (?:sure|decided)(?: yet)? (?:if|whether) (?:i|we) (?:really )?(?:need|want|should|can|will|have to|keep|build|use|do)(?![\\p{L}\\p{N}])[^,;:.!?]{0,120})[.!\\s]*$`, "iu");
 
 /** True when a value starts by saying that it is still open. */
 function startsOpen(value: string): boolean {

@@ -31,7 +31,7 @@ async function setTasks(box: Sandbox, ...rows: string[]): Promise<void> {
 test("only a status that says so takes a task out of the plan, and the last step names it", () =>
   Sandbox.use(async (box) => {
     await readyPlan(box, "| BP-001 | Form | FR-001, FR-002 | None | Done |");
-    for (const status of ["Backlog", "Not yet", "Could", "Out for review", "Dropdown half built"]) {
+    for (const status of ["Backlog", "Not yet", "Could", "Out for review", "Dropdown half built", "Not planned yet", "1.5 days left"]) {
       await setTasks(box, "| BP-001 | Form | FR-001, FR-002 | None | Done |", `| BP-002 | List | FR-002 | None | ${status} |`);
       const step = await box.json("next");
       assert.deepEqual([step.kind, step.task?.id, step.progress], ["task", "BP-002", { done: 1, total: 2 }], status);
