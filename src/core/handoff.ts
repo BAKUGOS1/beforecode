@@ -153,6 +153,7 @@ export function renderAgents(input: HandoffInput): string {
       "- TBD means undecided. Do not invent the answer.",
       "- If two documents disagree, stop and report it.",
       "- Ask before deleting data, deploying, changing permissions or adding an outside service.",
+      ...(input.audit.trace.tasksTraceable || input.audit.trace.tasks.length ? ["- Run `npx beforecode next` to get the next task. Run `npx beforecode done <task-id>` only after you have checked the work."] : []),
       "- When you finish, say what changed, how you checked it, and what is left."
     ].join("\n")
   ].join("\n\n");

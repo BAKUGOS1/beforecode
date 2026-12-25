@@ -262,7 +262,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("every command has help", () =>
     Sandbox.use(async (box) => {
       const { commands } = await box.json("help");
-      assert.equal(commands.length, 11);
+      assert.equal(commands.length, 13);
       for (const { name } of commands) {
         assert.match(await box.ok(name, "--help"), /Usage:/);
         assert.equal(await box.ok("help", name), await box.ok(name, "-h"));

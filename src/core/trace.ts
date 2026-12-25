@@ -17,6 +17,8 @@ export interface TracedTask {
   text: string;
   requirements: string[];
   dependsOn: string[];
+  /** The parts of the "Depends on" cell that name no task, such as "TBD" and "T-9". */
+  unclearNeeds: string[];
   status: string;
   /** Empty when the table has no such column. */
   doneWhen: string;
@@ -28,6 +30,8 @@ export interface TracedTask {
 export interface TracedTest {
   id: string;
   text: string;
+  /** Empty when the table has no such column. */
+  expected: string;
   requirements: string[];
   file: string;
   line: number;
@@ -116,7 +120,27 @@ function idsBetween(first: string, last: string, known: Map<string, string>): st
   return Array.from({ length: Math.max(0, high - low - 1) }, (_, index) => `${prefix}-${low + index + 1}`).filter((key) => known.has(key));
 }
 
-interface Row {
+/** "None yet" and an empty cell say that a task waits for nothing. */
+const NO_NEED = /^(?:(?:none|nothing|n\/?a|not (?:applicable|needed))(?![\p{L}\p{N}]).*|no|nil|[-–—.\s]*)$/iu;
+
+/** The tasks that a "Depends on" cell names. What names no task is kept, because a lost word could be a task that has to come first. */
+function readNeeds(cell: string, known: Map<string, string>, tasks: Map<string, string>): Pick<TracedTask, "dependsOn" | "unclearNeeds"> {
+  const needs = new Set<string>();
+  const unclear: string[] = [];
+  for (const part of plainId(cell).split(/[,;&+]|(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])|<br\s?\/?>/iu).map((item) => item.trim())) {
+    // Only here can an id such as "1" or "Login" be told from other words.
+    const whole = tasks.get(idKey(part)) ?? tasks.get(idKey(part.replace(/^(?:task\s)?#?/i, "")));
+    const ids = whole === undefined ? [...idsIn(part, known).values()] : [whole];
+    if (!ids.length && NO_NEED.test(part)) continue;
+    // An unknown BP id is a problem of its own, and the task waits for it.
+    const found = ids.filter((id) => tasks.has(idKey(id)) || /^BP-\d+$/.test(id));
+    for (const id of found) needs.add(id);
+    if (!found.length || found.length < ids.length) unclear.push(part);
+  }
+  return { dependsOn: [...needs], unclearNeeds: unclear };
+}
+
+export interface Row {
   id: string;
   text: string;
   /** The cells that can name an id. */
@@ -125,31 +149,45 @@ interface Row {
   dependsOn: string;
   status: string;
   doneWhen: string;
+  expected: string;
   line: number;
 }
 
-interface Table {
+export interface Table {
   kind: "test" | "task";
   file: string;
   hasRequirement: boolean;
   rows: Row[];
 }
 
+/** Where each kind of cell is in a table of tasks or tests, or -1. */
+export function tableColumns(header: string[]) {
+  const keys = header.map(headingKey);
+  const find = (...patterns: RegExp[]) => patterns.map((pattern) => keys.findIndex((key) => pattern.test(key))).find((column) => column !== -1) ?? -1;
+  const id = find(/^id$/, /^(?!requirement).*\bid$/);
+  const requirement = find(/^(?:requirements?|covers)(?: ids?)?$/);
+  const task = find(/^tasks?$/);
+  const text = task === -1 ? find(/^(?:test )?(?:scenario|case|title|description)$/, /^tests?$/) : task;
+  return {
+    id,
+    requirement,
+    task,
+    text: text === -1 ? keys.findIndex((_, column) => column !== id && column !== requirement) : text,
+    depends: find(/^(?:depends on|dependenc(?:y|ies)|blocked by)$/),
+    status: find(/^status$/),
+    doneWhen: find(/^(?:done when|acceptance criteria)$/),
+    expected: find(/^expected(?: results?| outcomes?| behaviou?r)?$/)
+  };
+}
+
 /** Reads the tables of tasks (an ID and a Task column) or of tests (rows with a TC id). */
-function readTables(markdown: string, kind: Table["kind"], file: string): Table[] {
+export function readTables(markdown: string, kind: Table["kind"], file: string): Table[] {
   const lines = stripComments(scanLines(markdown)).map((line) => (line.code ? "" : line.text));
   const tables: Table[] = [];
   lines.forEach((line, index) => {
     const header = isDividerRow(line) ? splitRow(lines[index - 1] ?? "") : null;
     if (!header) return;
-    const keys = header.map(headingKey);
-    const find = (...patterns: RegExp[]) => patterns.map((pattern) => keys.findIndex((key) => pattern.test(key))).find((column) => column !== -1) ?? -1;
-    const id = find(/^id$/, /^(?!requirement).*\bid$/);
-    const requirement = find(/^(?:requirements?|covers)(?: ids?)?$/);
-    const task = find(/^tasks?$/);
-    const other = keys.findIndex((_, column) => column !== id && column !== requirement);
-    const text = task === -1 ? find(/^(?:test )?(?:scenario|case|title|description)$/, /^tests?$/) : task;
-    const [depends, status, doneWhen] = [find(/^(?:depends on|dependenc(?:y|ies)|blocked by)$/), find(/^status$/), find(/^(?:done when|acceptance criteria)$/)];
+    const { id, requirement, task, text, depends, status, doneWhen, expected } = tableColumns(header);
     if (id === -1) return;
 
     const rows: Row[] = [];
@@ -159,12 +197,13 @@ function readTables(markdown: string, kind: Table["kind"], file: string): Table[
       const cell = (column: number) => cells[column] ?? "";
       rows.push({
         id: plainId(cell(id)),
-        text: cell(text === -1 ? other : text),
+        text: cell(text),
         cells: cells.filter((_, column) => column !== id && column !== depends),
         requirement: cell(requirement),
         dependsOn: cell(depends),
         status: cell(status),
         doneWhen: cell(doneWhen),
+        expected: cell(expected),
         line: at + 1
       });
     }
@@ -210,7 +249,7 @@ export function traceProject(documents: { template: string; file: string }[], fi
     });
   }
 
-  const taskKeys = new Set(tables.filter((table) => table.kind === "task").flatMap((table) => table.rows.map((row) => idKey(row.id))));
+  const taskIds = new Map(tables.filter((table) => table.kind === "task").flatMap((table) => table.rows.map((row) => [idKey(row.id), row.id])));
   const byKey = groupBy(requirements.filter((item) => item.id), (item) => idKey(item.id));
   const trace: Trace = { requirements, undecided, tests: [], tasks: [], unknownRefs: [], testsTraceable: isTraceable(tables, "test"), tasksTraceable: isTraceable(tables, "task") };
   const checkRefs = (from: string, cells: string[], file: string, line: number) => {
@@ -232,11 +271,8 @@ export function traceProject(documents: { template: string; file: string }[], fi
         if (!names.includes(id)) names.push(id);
       }
       const item = { id, text, requirements: linked.map((requirement) => requirement.id) };
-      if (kind === "test") trace.tests.push({ ...item, file, line });
-      else {
-        const dependsOn = [...idsIn(row.dependsOn, known)].filter(([key, name]) => taskKeys.has(key) || /^BP-\d+$/.test(name)).map(([, name]) => name);
-        trace.tasks.push({ ...item, dependsOn, status: row.status, doneWhen: row.doneWhen, file, line });
-      }
+      if (kind === "test") trace.tests.push({ ...item, expected: row.expected, file, line });
+      else trace.tasks.push({ ...item, ...readNeeds(row.dependsOn, known, taskIds), status: row.status, doneWhen: row.doneWhen, file, line });
     }
   }
   return trace;
@@ -252,14 +288,27 @@ export function isHandoffFile(name: string): boolean {
   return /handoff\.md$/i.test(name);
 }
 
-/** The first tasks found that wait for each other, such as BP-001, BP-002, BP-001. Null when every task can start at some point. */
-export function findCircle(tasks: TracedTask[]): TracedTask[] | null {
+/** All tasks with this id. More than one means that nobody can tell which is meant. */
+export function tasksWithId(tasks: TracedTask[], id: string): TracedTask[] {
+  return tasks.filter((task) => idKey(task.id) === idKey(id));
+}
+
+/** Finds the rows that a "Depends on" cell means. Two plans can both start at BP-001, so the own file comes first. */
+export function taskFinder(tasks: TracedTask[]): (need: string, from: TracedTask) => TracedTask[] {
   const byId = groupBy(tasks, (task) => idKey(task.id));
-  // Two plans can both start at BP-001, so the own file comes first. An id that still means two tasks proves no circle.
-  const target = (need: string, { file }: TracedTask) => {
+  return (need, { file }) => {
     const all = byId.get(idKey(need)) ?? [];
     const own = all.filter((task) => task.file === file);
-    const found = own.length ? own : all;
+    return own.length ? own : all;
+  };
+}
+
+/** The first tasks found that wait for each other, such as BP-001, BP-002, BP-001. Null when every task can start at some point. */
+export function findCircle(tasks: TracedTask[]): TracedTask[] | null {
+  const find = taskFinder(tasks);
+  // An id that means two tasks proves no circle.
+  const target = (need: string, task: TracedTask) => {
+    const found = find(need, task);
     return found.length === 1 ? found : [];
   };
   // Take away the tasks that can start, then those that only waited for them. A circle never empties.

@@ -69,7 +69,7 @@ test("a planned row that the context puts out of scope blocks ready and leaves t
     await box.ok("sync");
     const { ready, problems, gaps } = await box.json("doctor");
     assert.deepEqual([ready, kinds(problems), kinds(gaps)], [false, ["out-of-scope"], []]);
-    assert.match(await box.ok("doctor"), /FR-005 "Payments with a card" is Must, but "Payments" is out of scope in the project context\. Delete FR-005 in docs\/04-prd\.md, or set its priority to Won't/);
+    assert.match(await box.ok("doctor"), /FR-005 "Payments with a card" is Must, but "Payments" is out of scope in the project context\. Set the priority of FR-005 to Won't in docs\/04-prd\.md, or delete the row if no task or test names it/);
     assert.doesNotMatch((await part(box, "Build in v1")).join("\n"), /Payments/);
     await box.edit(PRD, "| Payments with a card | Must |", "| Payments with a card | Won't |");
     await box.ok("sync");

@@ -59,7 +59,8 @@ export function findDrift(names: string[], files: Map<string, string>, context: 
 
 export function findProblems({ documents, trace, drift, scope, context, path }: Findings): Problem[] {
   const contextPath = path(CONTEXT_FILE);
-  const settle = (row: string, file: string) => `Delete ${row} in ${path(file)}, or set its priority to Won't.`;
+  // Won't comes first: a deleted id can be given out again, and then its old tasks belong to another feature.
+  const settle = (row: string, file: string) => `Set the priority of ${row} to Won't in ${path(file)}, or delete the row if no task or test names it.`;
   const problems: Problem[] = drift.conflicts.map(({ id, feature, priority, file }) => ({
     kind: "removed-feature",
     message: `${name(id, feature)} is still ${planned(priority)}, but it is no longer in the project context`,
@@ -104,7 +105,7 @@ export function findProblems({ documents, trace, drift, scope, context, path }: 
 }
 
 /** Where the text of an empty section comes from. Without a `fix`, the person writes it into the document itself. */
-function howToFill({ contextHeading, fromQuestions, fromType }: SectionAudit, file: string, hasContext: boolean, path: (name: string) => string): { where: string; fix?: string } {
+export function howToFill({ contextHeading, fromQuestions, fromType }: SectionAudit, file: string, hasContext: boolean, path: (name: string) => string): { where: string; fix?: string } {
   if (contextHeading && hasContext) {
     const where = path(CONTEXT_FILE);
     return { where, fix: `Fill in "${contextHeading}" in ${where}, or write N/A there. Then run beforecode sync.` };
