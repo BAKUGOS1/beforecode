@@ -269,7 +269,8 @@ test("one word with two meanings does not decide the project type", () => {
 });
 
 test("hostile text is still read quickly", () => {
-  const started = Date.now();
+  // Processor time, because other programs on a busy computer must not make this fail.
+  const started = process.cpuUsage();
   parseList("1,22,".repeat(20_000));
   parseIdeaDocument(`${"Users: ".repeat(20_000)}\n${"- a\n\n".repeat(20_000)}`);
   parseIdeaDocument(`# K\n\n## Features\n\n${`### ${"later not in v1 ".repeat(2_000)}x\n`.repeat(20)}`);
@@ -278,7 +279,9 @@ test("hostile text is still read quickly", () => {
   parseIdeaDocument("Users:\nDeadline:\n\n".repeat(20_000) + "Users:\n- a\n\n".repeat(20_000) + "Users:\na.\nb.\n".repeat(5_000));
   hasPlaceholder(`undecided about ${"a ".repeat(50_000)}`);
   for (const text of ["[".repeat(50_000), `[a ${"b ".repeat(50_000)}`, ", ".repeat(50_000), "not ".repeat(20_000)]) hasPlaceholder(text);
-  assert.ok(Date.now() - started < 3_000, `${Date.now() - started} ms`);
+  const seconds = process.cpuUsage(started).user / 1e6;
+  // About 2 seconds. A pattern that is tried in too many ways needs minutes.
+  assert.ok(seconds < 8, `${seconds} s`);
 });
 
 describe("start --from", { concurrency: 4 }, () => {
