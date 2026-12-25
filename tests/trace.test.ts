@@ -27,7 +27,7 @@ test("an id in a cell links a test or a task to its requirement", () => {
   });
   assert.deepEqual(links(result), ["FR-001: TC-001 TC-002 BP-001", "FR-002: TC-001 BP-001 BP-002", "FR-003: BP-001"]);
   assert.deepEqual(result.unknownRefs, []);
-  assert.deepEqual(result.tasks[1], { id: "BP-002", text: "Cancel button", requirements: ["FR-002"], dependsOn: ["BP-001"], unclearNeeds: [], status: "TODO", doneWhen: "", file: "build-plan.md", line: 6 });
+  assert.deepEqual(result.tasks[1], { id: "BP-002", text: "Cancel button", requirements: ["FR-002"], undecided: [], namesRequirement: true, dependsOn: ["BP-001"], unclearNeeds: [], status: "TODO", doneWhen: "", file: "build-plan.md", line: 6 });
   assert.deepEqual([result.testsTraceable, result.tasksTraceable], [true, true]);
 });
 

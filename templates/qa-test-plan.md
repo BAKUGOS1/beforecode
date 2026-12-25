@@ -8,8 +8,9 @@
 
 ## Scope
 
-- In scope: TBD
-- Out of scope: TBD
+<!-- Every requirement of v1 is tested. Name only what you leave out on purpose, such as old browsers or heavy load. -->
+
+- Not tested: TBD
 
 ## Test Cases
 

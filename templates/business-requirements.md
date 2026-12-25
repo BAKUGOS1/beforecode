@@ -2,9 +2,9 @@
 
 ## Business Objective
 
-<!-- What business result should the project create? -->
+<!-- The goals come from the project context. Below them, say what each one is worth to the business. -->
 
-TBD
+{{block:goals}}
 
 ## Stakeholders
 
@@ -20,9 +20,9 @@ TBD
 
 ## KPIs
 
-<!-- Numbers the business will watch -->
+<!-- The main number comes from the open questions. Below it, name the others that the business will watch. -->
 
-- TBD
+{{block:answer-metric}}
 
 ## Risks
 

@@ -1,6 +1,6 @@
 import { restore } from "./context.js";
 import { headingKey, isDividerRow, scanLines, splitRow, stripComments } from "./markdown.js";
-import { isDecided, plainLine } from "./placeholder.js";
+import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { findBlocks } from "./blocks.js";
 import { TABLE, readRequirements, type Requirement } from "./requirements.js";
 import { groupBy } from "./text.js";
@@ -16,6 +16,10 @@ export interface TracedTask {
   id: string;
   text: string;
   requirements: string[];
+  /** Named rows whose text is not decided yet, such as "Refund rules, to be decided". */
+  undecided: string[];
+  /** False when the Requirement cell is empty or TBD. "N/A" and "NFR-008" are answers. */
+  namesRequirement: boolean;
   dependsOn: string[];
   /** The parts of the "Depends on" cell that name no task, such as "TBD" and "T-9". */
   unclearNeeds: string[];
@@ -48,14 +52,16 @@ export interface UnknownRef {
 
 export interface Trace {
   requirements: TracedRequirement[];
-  /** Rows such as "Refund rules, to be decided". Nothing has to name them yet. */
+  /** Rows such as "Refund rules, to be decided". They have no list of tests and tasks. */
   undecided: (Requirement & { file: string })[];
   tests: TracedTest[];
   tasks: TracedTask[];
   unknownRefs: UnknownRef[];
-  /** False without a table, or when an older one has no Requirement column. A missing link means nothing then. */
+  /** False when an older table has no Requirement column. A missing link means nothing then. */
   testsTraceable: boolean;
   tasksTraceable: boolean;
+  /** Also true for a table without a written task. */
+  hasTaskTable: boolean;
 }
 
 /** Only these documents hold the tests and tasks. A checklist for the release also has an ID and a Task column. */
@@ -265,8 +271,8 @@ export function traceProject(documents: { template: string; file: string }[], fi
   }
 
   const taskIds = new Map(tables.filter((table) => table.kind === "task").flatMap((table) => table.rows.map((row) => [idKey(row.id), row.id])));
-  const byKey = groupBy(requirements.filter((item) => item.id), (item) => idKey(item.id));
-  const trace: Trace = { requirements, undecided, tests: [], tasks: [], unknownRefs: [], testsTraceable: isTraceable(tables, "test"), tasksTraceable: isTraceable(tables, "task") };
+  const [byKey, openByKey] = [requirements, undecided].map((items) => groupBy(items.filter((item) => item.id), (item) => idKey(item.id))) as [Map<string, TracedRequirement[]>, Map<string, Requirement[]>];
+  const trace: Trace = { requirements, undecided, tests: [], tasks: [], unknownRefs: [], testsTraceable: isTraceable(tables, "test"), tasksTraceable: isTraceable(tables, "task"), hasTaskTable: tables.some((table) => table.kind === "task") };
   const checkRefs = (from: string, cells: string[], file: string, line: number) => {
     for (const [key, id] of idsIn(cells.join(" | "), known)) {
       if (OURS.test(id) && !known.has(key)) trace.unknownRefs.push({ id, from, file, line });
@@ -287,15 +293,18 @@ export function traceProject(documents: { template: string; file: string }[], fi
       }
       const item = { id, text, requirements: linked.map((requirement) => requirement.id) };
       if (kind === "test") trace.tests.push({ ...item, expected: row.expected, file, line });
-      else trace.tasks.push({ ...item, ...readNeeds(row.dependsOn, known, taskIds), status: row.status, doneWhen: row.doneWhen, file, line });
+      else {
+        const open = [...new Set(named.flatMap(([key]) => openByKey.get(key) ?? []))].map((requirement) => requirement.id);
+        const namesRequirement = named.length > 0 || !isUnknown(row.requirement);
+        trace.tasks.push({ ...item, undecided: open, namesRequirement, ...readNeeds(row.dependsOn, known, taskIds), status: row.status, doneWhen: row.doneWhen, file, line });
+      }
     }
   }
   return trace;
 }
 
 function isTraceable(tables: Table[], kind: Table["kind"]): boolean {
-  const own = tables.filter((table) => table.kind === kind);
-  return own.length > 0 && own.every((table) => table.hasRequirement);
+  return tables.every((table) => table.kind !== kind || table.hasRequirement);
 }
 
 /** "ai-handoff.md" and "09-ai-coding-handoff.md" */

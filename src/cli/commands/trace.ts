@@ -17,12 +17,13 @@ export const trace: Command = {
     const { trace } = project.audit();
     const data = { planFound: project.files.size > 0, ...trace };
     if (!project.files.size) return { text: [`No plan found in ${project.docsPath}. Run beforecode start to make one.`], data };
-    const lines = trace.requirements.length ? requirementTable(trace) : ["No requirements to trace. They come from the Functional Requirements table in the Product Requirements document."];
+    const lines = trace.requirements.length ? requirementTable(trace) : ["No requirements to trace. They come from the table of requirements, which the project type puts into the Product Requirements or the Project Brief."];
     if (trace.unknownRefs.length) lines.push("", "Ids that do not exist:", ...trace.unknownRefs.map(({ id, from, file, line }) => `  - ${id}, named by ${from} in ${project.path(file)}, line ${line}`));
     if (trace.undecided.length) lines.push("", "Not decided yet:", ...trace.undecided.map(({ id, text }) => `  - ${`${id} ${text || "TBD"}`.trim()}`));
     const unreadable = trace.requirements.filter((item) => !isReadableId(item.id)).map((item) => item.id || item.text);
     const notes = [...untraced(trace.testsTraceable, "tests"), ...untraced(trace.tasksTraceable, "tasks")];
     if (unreadable.length) notes.push(`? next to ${some(unreadable)} means that the row has no id that can be found in other tables. Use ids such as FR-001 or F1.`);
+    if (!trace.hasTaskTable) notes.push("No document has a table of tasks yet. Run beforecode next --task to see where the first task belongs.");
     if (trace.requirements.length && notes.length) lines.push("", ...notes);
     return { text: lines, data };
   }

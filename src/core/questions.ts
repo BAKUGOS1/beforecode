@@ -6,7 +6,7 @@ import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
 
-/** A question that a project type adds. Its answer is the block "answer-<id>". */
+/** A question that a project type adds, or one of ours in its own words. Its answer is the block "answer-<id>". */
 export interface TypeQuestion {
   id: string;
   group: string;
@@ -61,13 +61,15 @@ export type Answers = ReadonlyMap<string, string>;
 export interface QuestionsInput {
   /** Answers that are known from the start, such as a section of the idea file. */
   answers?: Answers;
-  /** Questions that only this project type asks. */
+  /** The questions of the project type. */
   extra?: TypeQuestion[];
 }
 
+const isOwn = (id: string) => QUESTIONS.some((question) => question.id === id);
+
 /** Lists every question. The ones the context answers are ticked, so they can open again later. */
 export function renderQuestionsDocument(context: ProjectContext, { answers = new Map(), extra = [] }: QuestionsInput = {}): string {
-  const all: QuestionSpec[] = [...QUESTIONS, ...extra];
+  const all: QuestionSpec[] = [...QUESTIONS.map((question) => ({ ...question, ...extra.find(({ id }) => id === question.id) })), ...extra.filter(({ id }) => !isOwn(id))];
   const parts = [
     "# Open Questions",
     "Answer these before serious implementation starts, so nobody has to invent the answer. " +
@@ -90,7 +92,8 @@ function renderQuestion({ id, text }: TypeQuestion, answer: string): string {
 /** Adds the questions that the file does not have yet, each one to its group. Every other byte stays. */
 export function addQuestions(markdown: string, questions: TypeQuestion[]): { content: string; added: TypeQuestion[] } {
   const known = new Set(scanQuestions(markdown).flatMap(({ id, spec, text }) => [id, spec?.id, text]));
-  const added = questions.filter(({ id, text }) => !known.has(id) && !known.has(text));
+  // Our own questions are in every file from the start, so a missing one was deleted.
+  const added = questions.filter(({ id, text }) => !isOwn(id) && !known.has(id) && !known.has(text));
   return { content: added.reduce(addQuestion, markdown), added };
 }
 

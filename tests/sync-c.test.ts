@@ -222,7 +222,7 @@ test("a plan with the default name is asked for one, but stays ready", () =>
     assert.equal((await box.json("doctor")).ready, true);
     await box.edit(CONTEXT, "Untitled Project", "CourtBook");
     await box.ok("sync");
-    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing. The plan is ready to build."]);
+    assert.deepEqual((await box.json("doctor")).nextSteps, ["The plan is ready. Run beforecode next to see what to build."]);
   }));
 
 test("answers in every written form are read as a person means them", () => {

@@ -106,9 +106,34 @@ test("mistakes in the sections and questions of a type are named", () => {
   assert.match(problems({ questions: [{ id: "Who?", group: "G" }] }), /"types\.t\.questions\[0\]\.id" uses small letters[\s\S]*"types\.t\.questions\[0\]\.text" must be one line/);
   const why = { id: "why", group: "G", text: "Why?" };
   assert.match(problems({ questions: [why] }, { u: { documents: ["prd"], questions: [why] } }), /the question id "why" is used twice/);
-  assert.match(problems({ questions: [{ ...why, id: "metric" }] }), /the question id "metric" is used twice/);
+  const metric = { id: "metric", text: "How many clinics use it?" };
+  assert.equal(problems({ questions: [metric] }, { u: { documents: ["prd"], questions: [metric] } }), "", "a type may ask our question in its own words");
+  assert.match(problems({ questions: [metric, metric] }), /the question id "metric" is used twice/);
   assert.equal(problems({ questions: [why], sections: { prd: "a.md" } }), "");
   assert.throws(() => parseManifest({ schema: 1, name: "x", templates: { a: { repeatable: "yes" } } }, "pack.json"), /"templates\.a\.repeatable" must be true or false/);
+});
+
+test("a command line tool is not asked about screens, a frontend or a login system", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "opensource", "--tech", "TypeScript");
+    const file = "docs/01-open-questions.md";
+    const questions = await box.read(file);
+    assert.match(questions, /- \[ \] Which commands, functions or settings are critical for the first version\? <!-- question:screens -->/);
+    assert.match(questions, /- \[x\] Which language, runtime and main libraries should be used\? <!-- question:tech -->\n {2}- Answer: see 00-project-context\.md/);
+    for (const text of [questions, await readDoc(box, "trd.md")]) assert.doesNotMatch(text.replace(/<!--[\s\S]*?-->/g, ""), /screens|frontend|backend|login system/i);
+    assert.equal((await box.json("check")).questions.length, 14);
+    // The question of a plan that is there already keeps its words, and a deleted one stays away.
+    await box.write(file, questions.replace(/- \[ \] Which commands.*\n.*\n/, "- [ ] Which screens or flows are critical for the first version? <!-- question:screens -->\n  - Answer: TBD\n").replace(/- \[ \] What does it read.*\n.*\n/, ""));
+    const before = await box.read(file);
+    await box.ok("init");
+    assert.equal(await box.read(file), before);
+  }));
+
+test("every project type has a table for its requirements, its tests and its tasks", () => {
+  for (const type of registry.types.values()) {
+    const text = type.documents.map((name) => registry.templateFor(type.name, name).content).join("\n");
+    for (const needed of [/\{\{block:features-table\}\}/, /^\| ID \| Task \| Requirement \|/m, /^\| ID \| Requirement \| Scenario \|/m]) assert.match(text, needed, type.name);
+  }
 });
 
 test("the built-in types are valid, and every hint is a comment", () => {

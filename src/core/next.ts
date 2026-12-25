@@ -6,8 +6,8 @@ import type { TemplateSpec } from "./pack.js";
 import { hasPlaceholder, isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { howToFill, some } from "./problems.js";
 import { QUESTIONS, QUESTIONS_FILE } from "./questions.js";
-import { isMust, isSettledPriority } from "./requirements.js";
-import { plural, squash } from "./text.js";
+import { isMust } from "./requirements.js";
+import { groupBy, plural, squash } from "./text.js";
 import { idKey, isHandoffFile, isReadableId, readTables, taskFinder, tasksWithId, type TracedRequirement, type TracedTask, type TracedTest } from "./trace.js";
 
 /** What every step has, so an agent can always read `message` and `how`. */
@@ -37,7 +37,12 @@ export interface TaskStep extends Step {
   kind: "task";
   task: TracedTask;
   requirements: TracedRequirement[];
+  /** Tests that must pass when this task is done. */
   tests: TracedTest[];
+  /** Tests that also need another open task, so this task can show only a part of them. */
+  laterTests: TracedTest[];
+  /** The requirements that other open tasks work on too, with these tasks. */
+  shared: { id: string; tasks: string[] }[];
   commands: string[];
   /** Questions that nobody has answered yet. */
   questions: string[];
@@ -255,9 +260,9 @@ export function isMarkedDone({ status }: Pick<TracedTask, "status">): boolean {
   return text.search(DONE) !== -1 && !/[^\s\p{P}]|[?%]/u.test(text.replace(DONE, " "));
 }
 
-/** Nobody plans to do it any more. */
+/** Nobody plans to do it in v1. Docs/cli-usage.md lists these words. "Backlog" and "Not yet" are still to do. */
 function isDropped({ status }: TracedTask): boolean {
-  return isSettledPriority(status) || /^[^\p{L}\p{N}]*(?:cancel|drop|skip|obsolete|removed|not needed|n\/a)/iu.test(plainLine(status));
+  return /^[^\p{L}\p{N}]*(?:cancell?ed|dropped|skipped|won['’]?t(?: (?:do|have|fix))?|later|phase [2-9]|v[2-9]|obsolete|removed|not needed|n\/a)(?![\p{L}\p{N}])/iu.test(plainLine(status));
 }
 
 function isParked({ status }: TracedTask): boolean {
@@ -270,6 +275,8 @@ interface Tasks {
   done: TracedTask[];
   /** Only for requirements that are not in v1. */
   leftOut: TracedTask[];
+  /** Left out because of their own status, such as "Cancelled". */
+  dropped: TracedTask[];
   /** Why this task cannot start, although no other open task is in its way. */
   reason: (task: TracedTask) => Waiting | null;
   canStart: (task: TracedTask) => boolean;
@@ -279,9 +286,11 @@ function sortTasks({ audit: { trace, scope }, path }: NextInput): Tasks {
   const [build, unclear] = [scope.build, scope.unclear].map((rows) => new Set(rows.map((row) => row.id)));
   const needed = taskFinder(trace.tasks);
   const missing = new Set(trace.unknownRefs.map((ref) => idKey(ref.id)));
-  const isInBuild = (task: TracedTask) => !task.requirements.length || task.requirements.some((id) => build!.has(id));
+  const undecided = new Set(scope.undecided.map((row) => row.id));
+  const isInBuild = (task: TracedTask) => !(task.requirements.length + task.undecided.length) || task.requirements.some((id) => build!.has(id));
   const isUnclear = (task: TracedTask) => !isInBuild(task) && task.requirements.some((id) => unclear!.has(id));
-  const isLeftOut = (task: TracedTask) => !isInBuild(task) && !isUnclear(task);
+  const waitsForDecision = (task: TracedTask) => !isInBuild(task) && task.undecided.some((id) => undecided.has(id));
+  const isLeftOut = (task: TracedTask) => !isInBuild(task) && !isUnclear(task) && !waitsForDecision(task);
 
   const reason = (task: TracedTask): Waiting | null => {
     const { id, dependsOn, status, requirements } = task;
@@ -289,6 +298,7 @@ function sortTasks({ audit: { trace, scope }, path }: NextInput): Tasks {
     const why = (message: string, fix: string): Waiting => ({ id, message, file, fix });
     if (isParked(task)) return why(`${id} has the status "${plainLine(status).trim()}"`, `Solve what stops it, then change its status in ${file}.`);
     if (isUnclear(task)) return why(`${id} is for ${some(requirements)}, and nobody has decided whether that belongs to v1`, "Ask, then correct the priority or the project context.");
+    if (waitsForDecision(task)) return why(`${id} is for ${some(task.undecided)}, and that is not decided yet`, `Ask, then write the answer in ${path(CONTEXT_FILE)} and in the requirement.`);
     const cell = `the "Depends on" cell of ${id} in ${file}`;
     for (const need of dependsOn) {
       const found = needed(need, task);
@@ -304,6 +314,7 @@ function sortTasks({ audit: { trace, scope }, path }: NextInput): Tasks {
     open: rest.filter((task) => !isLeftOut(task)),
     done: trace.tasks.filter(isMarkedDone),
     leftOut: rest.filter(isLeftOut),
+    dropped: trace.tasks.filter((task) => !isMarkedDone(task) && isDropped(task)),
     reason,
     canStart: (task) => !reason(task) && task.dependsOn.every((need) => needed(need, task).every(isMarkedDone))
   };
@@ -313,45 +324,54 @@ function buildStep(input: NextInput): NextStep {
   const tasks = sortTasks(input);
   const progress = { done: tasks.done.length, total: tasks.done.length + tasks.open.length };
   const task = tasks.open.find(tasks.canStart);
-  if (task) return taskStep(task, progress, input);
+  if (task) return taskStep(task, tasks.open, progress, input);
   if (tasks.open.length) return blockedStep(tasks, progress, input);
   const sync = syncGap(input);
   if (sync) return asPlanStep(sync, input);
   const write = writeTaskStep(progress, input);
-  if (write) return write;
-  // Nobody may hear that all is done while a feature has no requirement.
+  if (write?.requirement) return write;
+  // Nobody may hear that all is done while a feature has no requirement, and a task needs one to name.
   const feature = featureGap(input);
-  return feature ? asPlanStep(feature, input) : verifyStep(tasks, progress, input);
+  return feature ? asPlanStep(feature, input) : write ?? verifyStep(tasks, progress, input);
 }
 
-function taskStep(task: TracedTask, progress: Step["progress"], { audit: { trace, scope, questions, gaps }, path, commands, hasContext }: NextInput): TaskStep {
+function taskStep(task: TracedTask, open: TracedTask[], progress: Step["progress"], { audit: { trace, scope, questions, gaps }, path, commands, hasContext }: NextInput): TaskStep {
   const { id, status, unclearNeeds } = task;
   const wanted = commands.filter(isDecided);
   const twins = tasksWithId(trace.tasks, id).length;
   const linked = (row: { id: string }) => task.requirements.includes(row.id);
   const requirements = scope.build.filter(linked);
-  const tests = trace.tests.filter((test) => test.requirements.some((id) => requirements.some((row) => row.id === id)));
+  const isLinked = (test: TracedTest) => test.requirements.some((id) => requirements.some((row) => row.id === id));
+  // Only the last open task of a requirement can show all of it.
+  const others = groupBy(open.filter((item) => item !== task).flatMap((item) => item.requirements.map((id) => ({ id, task: item.id }))), (link) => link.id);
+  const shared = requirements.filter((row) => others.has(row.id)).map((row) => ({ id: row.id, tasks: others.get(row.id)!.map((link) => link.task) }));
+  const [tests, laterTests] = [false, true].map((isLater) => trace.tests.filter((test) => isLinked(test) && test.requirements.some((id) => others.has(id)) === isLater).map((row) => located(row, path))) as [TracedTest[], TracedTest[]];
   const unchecked = requirements.filter((row) => isUnknown(row.criteria)).map((row) => row.id);
-  const others = task.requirements.filter((id) => !requirements.some((row) => row.id === id));
+  const isWaiting = (id: string) => scope.undecided.some((row) => row.id === id);
+  const undecided = task.undecided.filter(isWaiting);
+  const excluded = [...task.requirements.filter((id) => !requirements.some((row) => row.id === id)), ...task.undecided.filter((id) => !isWaiting(id))];
   const reminders = [
     ...(twins > 1 ? [`${id} is the id of ${twins} tasks. Give each an id of its own first, or beforecode done cannot tell them apart.`] : []),
     ...(STARTS_DONE.test(plainLine(status)) ? [`The status "${plainLine(status).trim()}" leaves a doubt, so it does not count as done. Ask whether it is finished.`] : []),
     ...(unclearNeeds.length ? [`"Depends on" says ${some(unclearNeeds.map((need) => `"${need}"`))}, and that names no task here. Ask before you start.`] : []),
     ...(isUnknown(task.doneWhen) && unchecked.length ? [`Nobody has written how to check ${some(unchecked)}. Ask, then write it in the Acceptance Criteria column in ${path(requirements[0]!.file)}.`] : []),
     ...(wanted.length || !hasContext ? [] : [`No project commands are written yet. When the project has them, add them below "Commands" in ${path(CONTEXT_FILE)} and run beforecode sync.`]),
-    ...(others.length ? [`${some(others)} ${others.length > 1 ? "are" : "is"} not in v1, so leave that part out.`] : []),
-    ...(trace.tasksTraceable && !task.requirements.length ? [`${task.id} names no requirement. Ask if you are not sure that v1 needs it.`] : []),
+    ...(undecided.length ? [`${some(undecided)} ${undecided.length > 1 ? "are" : "is"} not decided yet. Ask before you build that part.`] : []),
+    ...(excluded.length ? [`${some(excluded)} ${excluded.length > 1 ? "are" : "is"} not in v1, so leave that part out.`] : []),
+    ...(trace.tasksTraceable && trace.requirements.length && !task.namesRequirement ? [`${task.id} names no requirement. Ask if you are not sure that v1 needs it.`] : []),
     ...gaps.filter((gap) => gap.kind === "no-task").map((gap) => `${gap.message[0]!.toUpperCase()}${gap.message.slice(1)}. ${gap.fix}`)
   ];
   return {
     kind: "task",
     message: `${id}: ${squash(task.text)}`,
-    how: `Build only this. ${runText(wanted)} and check the acceptance criteria. Then run beforecode done ${/^[\w.-]+$/.test(id) ? id : `"${id}"`}.`,
+    how: `Build only this. ${runText(wanted)} and check ${!shared.length ? "the acceptance criteria" : shared.length < requirements.length ? "the acceptance criteria that this task finishes" : "what this task can already show of the acceptance criteria"}. Then run beforecode done ${/^[\w.-]+$/.test(id) ? id : `"${id}"`}.`,
     file: path(task.file),
     progress,
     task: located(task, path),
     requirements: requirements.map((row) => located(row, path)),
-    tests: tests.map((row) => located(row, path)),
+    tests,
+    laterTests,
+    shared,
     commands: wanted,
     questions: questions.filter((question) => !question.answered).map((question) => question.text),
     reminders
@@ -402,12 +422,12 @@ function writeTaskStep(progress: Step["progress"], { audit, files, path }: NextI
   return { kind: "write-task", message, how, file: file ? path(file) : null, progress, requirement: requirement && located(requirement, path) };
 }
 
-function verifyStep({ leftOut }: Tasks, progress: Step["progress"], { audit, commands, path }: NextInput): VerifyStep {
+function verifyStep({ leftOut, dropped }: Tasks, progress: Step["progress"], { audit, commands, path }: NextInput): VerifyStep {
   const { trace, scope, questions, gaps } = audit;
   const idle = withoutTask(audit).map((row) => row.id);
   const wanted = commands.filter(isDecided);
   const tests = trace.tests.map((test) => located(test, path));
-  const open = gaps.filter((gap) => gap.kind === "no-test" || gap.kind === "no-criteria");
+  const open = gaps.filter((gap) => ["no-test", "no-criteria", "undecided"].includes(gap.kind));
   return {
     kind: "verify",
     message: "every written task is marked done",
@@ -420,6 +440,7 @@ function verifyStep({ leftOut }: Tasks, progress: Step["progress"], { audit, com
     manual: questions.find((question) => question.id === "manual")?.answer ?? null,
     reminders: [
       ...(leftOut.length ? [`Not in v1, so left out: ${some(leftOut.map((task) => task.id))}.`] : []),
+      ...(dropped.length ? [`Left out because of their status: ${some(dropped.map((task) => `${task.id} (${plainLine(task.status).trim()})`))}.`] : []),
       ...(idle.length ? [`No task names ${some(idle)}. Ask whether v1 needs ${idle.length > 1 ? "them" : "it"}, then write a task or set the priority to Later.`] : []),
       ...open.map((gap) => `${gap.message[0]!.toUpperCase()}${gap.message.slice(1)}. ${gap.fix}`)
     ]

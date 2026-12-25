@@ -232,8 +232,15 @@ test("deleting TBD is not the same as writing something", () => {
   for (const section of auditDocument(cleared, trd, registry.boilerplate)) assert.equal(section.status, "empty", section.title);
   const listed = auditDocument("## Reliability and Security\n\n- Login:\n\n  - phone code by SMS\n  - admin password", trd);
   assert.equal(listed[0]!.status, "done");
-  const half = cleared.replace(/\| Frontend.*/, "| Frontend | React | The team knows it |");
+  const half = cleared.replace(/\| Data storage.*/, "| Data storage | Postgres | The team knows it |");
   assert.equal(auditDocument(half, trd).find((section) => section.title === "Tech Stack")!.status, "partial");
+});
+
+test("the empty lines of the templates of 0.3 still count as nothing", () => {
+  const status = (name: string, markdown: string) => auditDocument(markdown, registry.template(name), registry.boilerplate)[0]!.status;
+  assert.equal(status("trd", "## Tech Stack\n\n| Layer | Choice | Reason |\n|---|---|---|\n| Frontend | TBD | TBD |\n| Backend | TBD | TBD |\n| Database | TBD | TBD |\n"), "empty");
+  assert.equal(status("trd", "## Reliability and Security\n\n- Login: TBD\n- Access control: TBD\n- Logging: TBD\n- Error handling: TBD\n"), "empty");
+  assert.equal(status("qa-test-plan", "## Scope\n\n- In scope: TBD\n- Out of scope: TBD\n"), "empty");
 });
 
 test("short normal answers count, but the sample text of v0.2 does not", () => {

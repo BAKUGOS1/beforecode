@@ -7,6 +7,8 @@ import type { Trace, TracedRequirement } from "./trace.js";
 /** What v1 contains, from the requirements table and the project context together. */
 export interface Scope {
   build: TracedRequirement[];
+  /** Planned rows such as "Refund rules, to be decided". Nobody can build them yet. */
+  undecided: Trace["undecided"];
   /** Rows that are deliberately not in v1, such as "Won't" and "Phase 2". */
   later: Requirement[];
   /** Planned rows that the context leaves out of v1, with the words of the context. */
@@ -29,7 +31,8 @@ export function decideScope(trace: Trace, drift: Drift, context: ProjectContext 
   const exact = new Map(outOfScope.map((item) => [textKey(item), item]));
   const covering = coveredBy(outOfScope, strange.length);
 
-  const scope: Scope = { build: [], later: trace.undecided.filter((row) => isSettledPriority(row.priority)), excluded: [], unclear: [], extra: [], missing: features };
+  const [settled, undecided] = [true, false].map((isSettled) => trace.undecided.filter((row) => isSettledPriority(row.priority) === isSettled)) as [Trace["undecided"], Trace["undecided"]];
+  const scope: Scope = { build: [], undecided, later: settled, excluded: [], unclear: [], extra: [], missing: features };
   const isStrange = new Set(strange);
   for (const row of rows) {
     if (isSettledPriority(row.priority)) {

@@ -85,7 +85,10 @@ test("a missing document is added, and documents without a context need one firs
     await rm(join(box.cwd, PLAN));
     step = await box.json("next");
     assert.deepEqual([step.reason, step.message, step.how], ["document", 'the document "Build Plan" is missing', "Run beforecode init to add what is missing."]);
-    assert.match(await box.ok("next", "--task"), /write the first task\nRun beforecode add build-plan, then write the task in its table\./);
+    // A task needs a requirement that it can name.
+    assert.match(await box.ok("next", "--task"), /no requirement has an id yet[^\n]*\nHow: Add a table with the columns ID, Requirement, Priority and Acceptance Criteria to docs\/prd\.md/);
+    await box.edit("docs/prd.md", /$/, "\n## Requirements\n\n| ID | Requirement | Priority | Acceptance Criteria |\n|---|---|---|---|\n| FR-001 | Book a slot | Must | In 3 taps |\n");
+    assert.match(await box.ok("next", "--task"), /write a task for FR-001: Book a slot\nRun beforecode add build-plan, then write the task in its table\./);
   }));
 
 test("whoever follows next step by step ends with a plan that is ready", () =>
@@ -237,7 +240,7 @@ test("a long plan is chosen from quickly", () => {
   ]);
   const registry = new Registry([]);
   const trace = traceProject([{ template: "prd", file: "prd.md" }, { template: "build-plan", file: "build-plan.md" }], files);
-  const audit = { ready: true, trace, scope: { build: trace.requirements, unclear: [] }, problems: [], gaps: [], questions: [], documents: [] } as unknown as ProjectAudit;
+  const audit = { ready: true, trace, scope: { build: trace.requirements, undecided: [], unclear: [] }, problems: [], gaps: [], questions: [], documents: [] } as unknown as ProjectAudit;
   const started = Date.now();
   const step = nextStep({ audit, files, commands: [], hasContext: true, unknownType: null, template: (name) => registry.template(name), path: (name) => name });
   assert.equal(step.message, "BP-5000: Part 4999");

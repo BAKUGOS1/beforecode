@@ -21,7 +21,7 @@ const finished = (work: (box: Sandbox) => Promise<void>) =>
     await box.ok("start", "--type", "small", "--name", "Courts", "--idea", "Court booking", "--problem", "Slots clash", "--users", "residents", "--features", "See free slots, Book a slot, Cancel a booking", "--out", "Payments", "--tech", "Node");
     await box.finish();
     await box.ok("handoff");
-    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing. The plan is ready to build."]);
+    assert.deepEqual((await box.json("doctor")).nextSteps, ["The plan is ready. Run beforecode next to see what to build."]);
     await work(box);
   });
 const kinds = (findings: { kind: string }[]) => findings.map((item) => item.kind);
@@ -44,7 +44,7 @@ test("a feature that left the context is a problem until its row is settled", ()
 
     await box.edit(PRD, "| Cancel a booking | Must |", "| Cancel a booking | Won't |");
     await box.ok("sync");
-    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing. The plan is ready to build."]);
+    assert.deepEqual((await box.json("doctor")).nextSteps, ["The plan is ready. Run beforecode next to see what to build."]);
   }));
 
 test("a required section without text blocks ready, an optional one does not", () =>
@@ -93,7 +93,7 @@ test("a Must requirement without criteria, test or task is a gap, and only --str
     assert.equal((await box.json("check", "--strict")).ok, false);
     await box.edit(PRD, "| See free slots | Must | TBD |", "| See free slots | Must | Within 2 seconds |");
     await box.ok("sync");
-    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing blocks the start. Look at the gaps above before you build."]);
+    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing blocks the start. Look at the gaps above, then run beforecode next to see what to build."]);
   }));
 
 test("tables from version 0.3 get no gap for links they have no column for", () =>

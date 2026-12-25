@@ -4,7 +4,7 @@ import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings, parseHeading, scanLines } from "./markdown.js";
 import type { Question } from "./questions.js";
-import { isSettledPriority, textKey, type Requirement } from "./requirements.js";
+import { textKey, type Requirement } from "./requirements.js";
 import { fingerprint, normalizeNewlines, squash } from "./text.js";
 
 export interface HandoffInput {
@@ -64,11 +64,10 @@ function scopeLists({ context, audit, docsPath }: HandoffInput): { build: string
   const file = (trace.requirements[0] ?? trace.undecided[0])?.file;
   if (!file) return { build: formatList(context.features), skip: formatList(context.outOfScope) };
   // Nothing may get lost: a feature without a row, or a row or feature that is not decided yet.
-  const undecided = trace.undecided.filter((item) => !isSettledPriority(item.priority));
-  const rows = new Set(undecided.map((item) => textKey(item.text)));
+  const rows = new Set(scope.undecided.map((item) => textKey(item.text)));
   const build = [
     ...scope.build.map(requirementLine),
-    ...undecided.map((item) => label({ ...item, priority: "" })),
+    ...scope.undecided.map((item) => label({ ...item, priority: "" })),
     ...context.features.filter((feature) => !isDecided(feature) && !rows.has(textKey(feature))).map((feature) => neutralize(squash(feature)))
   ];
   // The rows may say the same in other words. Only a person can tell, so both are listed.
@@ -155,7 +154,7 @@ export function renderAgents(input: HandoffInput): string {
       "- TBD means undecided. Do not invent the answer.",
       "- If two documents disagree, stop and report it.",
       "- Ask before deleting data, deploying, changing permissions or adding an outside service.",
-      ...(input.audit.trace.tasksTraceable || input.audit.trace.tasks.length ? ["- Run `npx beforecode next` to get the next task. Run `npx beforecode done <task-id>` only after you have checked the work."] : []),
+      ...(input.audit.trace.hasTaskTable ? ["- Run `npx beforecode next` to get the next task. Run `npx beforecode done <task-id>` only after you have checked the work."] : []),
       "- When you finish, say what changed, how you checked it, and what is left."
     ].join("\n")
   ].join("\n\n");

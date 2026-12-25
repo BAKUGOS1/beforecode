@@ -40,6 +40,7 @@ export interface TypeSpec {
   documents: string[];
   keywords: string[];
   sections: AddedSections[];
+  /** Questions of this type, and the ones of BeforeCode that it asks in other words. */
   questions: TypeQuestion[];
   pack: string;
 }
@@ -157,7 +158,7 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     });
   };
   // One id is one question, or an answer could reach the wrong document.
-  const ids = new Set(QUESTIONS.map(({ id }) => id));
+  const ids = new Set<string>();
   const addedQuestions = (value: unknown, path: string): TypeQuestion[] => {
     if (value === undefined) return [];
     if (!Array.isArray(value)) problems.push(`"${path}" must be a list`);
@@ -166,9 +167,12 @@ export function parseManifest(input: unknown, source: string): PackManifest {
       const at = `${path}[${index}]`;
       const id = text(spec.id, `${at}.id`);
       if (id && !NAME.test(id)) problems.push(`"${at}.id" uses small letters, digits and hyphens`);
-      if (ids.has(id)) problems.push(`"${at}": the question id "${id}" is used twice, or BeforeCode has it already`);
-      if (id) ids.add(id);
-      return { id, group: text(spec.group, `${at}.group`), text: text(spec.text, `${at}.text`) };
+      // With the id of our own question, a type asks it in other words. Each type may do that once.
+      const own = QUESTIONS.find((question) => question.id === id);
+      const key = own ? `${path}.${id}` : id;
+      if (ids.has(key)) problems.push(`"${at}": the question id "${id}" is used twice`);
+      if (id) ids.add(key);
+      return { id, group: text(spec.group, `${at}.group`, own?.group), text: text(spec.text, `${at}.text`) };
     });
   };
   const types = entries(root.types, "types").map(([key, spec]) => {

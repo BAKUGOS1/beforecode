@@ -14,7 +14,7 @@ Browser: pages, forms, TanStack Query
 
 The database is the last line of defence, see [the decision record](decision-record-001-let-the-database-decide-who-sees-a-record.md).
 
-## Declared Preferences
+## Tech Stack
 
 <!-- beforecode:tech d3d9469f -->
 - Next.js with JavaScript, not TypeScript
@@ -24,9 +24,7 @@ The database is the last line of defence, see [the decision record](decision-rec
 - Supabase for Postgres, login and row-level security
 <!-- /beforecode:tech -->
 
-## Tech Stack
-
-| Layer | Choice | Reason |
+| Part | Choice | Reason |
 |---|---|---|
 | Frontend | Next.js, JavaScript, shadcn/ui | One app for pages and API, and ready components for tables and forms |
 | Forms | React Hook Form with Zod | The browser and the server use the same schema |

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { BeforeCodeError } from "../errors.js";
-import { READY_SCORE, type ProjectAudit, type SectionStatus } from "../core/audit.js";
+import { READY_SCORE, countUnfinished, type ProjectAudit } from "../core/audit.js";
 import { some } from "../core/problems.js";
 import { plural } from "../core/text.js";
 import { Project, type SyncPreview, type WriteResult } from "../workspace/project.js";
@@ -68,7 +68,7 @@ export function writeData(result: WriteResult): Record<string, unknown> {
 
 export function verdict(project: Project, audit: ProjectAudit): string {
   if (!project.files.size) return `No plan found in ${project.docsPath}. Run beforecode start to make one.`;
-  const unfinished = countSections(audit, "partial", "empty", "missing");
+  const unfinished = countUnfinished(audit);
   if (audit.ready) {
     const text = unfinished
       ? `Ready to start: no question is open, but ${plural(unfinished, "section")} ${unfinished === 1 ? "is" : "are"} still unfinished.`
@@ -82,7 +82,7 @@ export function verdict(project: Project, audit: ProjectAudit): string {
   const reasons = [
     ...(audit.contextGaps.length ? [`${audit.contextGaps.join(", ")} not decided in the project context`] : []),
     ...(audit.missing.length ? [plural(audit.missing.length, "missing document")] : []),
-    ...(audit.score < READY_SCORE ? [plural(unfinished, "unfinished section")] : []),
+    ...(audit.score < READY_SCORE && unfinished ? [plural(unfinished, "unfinished section")] : []),
     ...(audit.openQuestions ? [plural(audit.openQuestions, "open question")] : []),
     ...(problems.length ? [`${problems[0]!.message}${problems.length > 1 ? `, and ${plural(problems.length - 1, "more problem", "more problems")}` : ""}`] : [])
   ];
@@ -105,12 +105,6 @@ export function sentence({ message, fix }: { message: string; fix: string }): st
   return `${message[0]!.toUpperCase()}${message.slice(1)}. ${fix}`;
 }
 
-function countSections(audit: ProjectAudit, ...statuses: SectionStatus[]): number {
-  return audit.documents
-    .filter((doc) => doc.required)
-    .flatMap((doc) => doc.sections)
-    .filter((section) => statuses.includes(section.status)).length;
-}
 
 export function auditData(project: Project, { trace, scope, ...audit }: ProjectAudit): Record<string, unknown> {
   // The links have their own command.

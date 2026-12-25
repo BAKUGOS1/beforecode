@@ -2,6 +2,13 @@
 
 ## Business Objective
 
+<!-- beforecode:goals ff22e5b4 -->
+- Every lead is visible, has an owner and has a next step
+- Fewer follow-ups are missed
+- Managers see the pipeline without asking for a spreadsheet
+- Small enough to ship in weeks, not months
+<!-- /beforecode:goals -->
+
 Give small service businesses one shared place for leads and deals, so that no inquiry is lost and a manager sees the state of sales without asking anybody. The first version proves this with one pilot company.
 
 ## Stakeholders
@@ -29,6 +36,13 @@ Give small service businesses one shared place for leads and deals, so that no i
 - BR-010: An organization works in one currency, so that totals can be added up.
 
 ## KPIs
+
+<!-- beforecode:answer-metric 61ed7c1d -->
+- A sales rep creates a lead and plans its follow-up in under one minute
+- A manager finds all overdue follow-ups without exporting anything
+<!-- /beforecode:answer-metric -->
+
+The business watches these numbers during the pilot:
 
 - Time to create a lead and plan its follow-up: median under one minute.
 - Active leads with a next step: at least 90% in week 4 of the pilot.

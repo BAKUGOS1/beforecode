@@ -56,20 +56,25 @@ function planLines({ reason, message, how, file, line, heading, hint, progress }
   ];
 }
 
-function taskLines({ task, message, how, requirements, tests, commands, questions, reminders }: TaskStep): string[] {
+function taskLines({ task, message, how, requirements, tests, laterTests, shared, commands, questions, reminders }: TaskStep): string[] {
   const status = plainLine(task.status).trim();
   return [
     `Next task: ${message}`,
     `Where: ${task.file}, line ${task.line}${isUnknown(status) ? "" : `, status ${status}`}`,
     ...(isUnknown(task.doneWhen) ? [] : [`Done when: ${squash(task.doneWhen)}`]),
-    ...requirements.flatMap((row) => ["", ...requirementLines(row)]),
+    ...requirements.flatMap((row) => ["", ...requirementLines(row), ...sharedLine(shared.find(({ id }) => id === row.id)?.tasks)]),
     ...testLines("Tests that must pass", tests),
+    ...testLines("Tests that need another open task too", laterTests),
     ...list("Project commands:", commands),
     ...list("Not decided yet, so ask before you build what depends on it:", questions),
     ...list("Remember:", reminders),
     "",
     how
   ];
+}
+
+function sharedLine(tasks: string[] = []): string[] {
+  return tasks.length ? [`  ${some(tasks)} also ${tasks.length > 1 ? "work" : "works"} on it, so check only what this task can already show.`] : [];
 }
 
 function requirementLines({ id, priority, text, criteria }: TracedRequirement): string[] {

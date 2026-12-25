@@ -6,17 +6,17 @@
 
 TBD
 
-## Declared Preferences
+## Tech Stack
+
+<!-- The preferences come from the project context. The table says what each choice is for, and why. Add a row for each other part, such as frontend, backend or login. -->
 
 {{block:tech}}
 
-## Tech Stack
-
-| Layer | Choice | Reason |
+| Part | Choice | Reason |
 |---|---|---|
-| Frontend | TBD | TBD |
-| Backend | TBD | TBD |
-| Database | TBD | TBD |
+| Language and runtime | TBD | TBD |
+| Main libraries | TBD | TBD |
+| Data storage | TBD | TBD |
 
 ## System Components
 
@@ -38,13 +38,6 @@ TBD
 
 ## Reliability and Security
 
-- Login: TBD
-- Access control: TBD
+- Login, access and secrets: TBD
 - Logging: TBD
 - Error handling: TBD
-
-## Deployment Notes
-
-<!-- Where it runs and what it needs -->
-
-- TBD

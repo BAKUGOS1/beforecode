@@ -2,6 +2,8 @@
 
 ## Environments
 
+<!-- Such as local, staging and production. For a package: the registry and its tags. -->
+
 | Environment | Address | Purpose |
 |---|---|---|
 | TBD | TBD | TBD |

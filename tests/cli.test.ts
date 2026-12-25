@@ -486,7 +486,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.finish();
       await box.ok("handoff");
       const doctor = await box.json("doctor");
-      assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["Nothing. The plan is ready to build."]]);
+      assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["The plan is ready. Run beforecode next to see what to build."]]);
     }));
 
   test("ready needs every document and at least 90 percent, and the handoff shows the same number", () =>
@@ -541,7 +541,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("deleting an optional section is not reported as a missing marker", () =>
     Sandbox.use(async (box) => {
       await box.ok(...EXAMPLE);
-      await box.edit("docs/07-trd.md", /## Declared Preferences[\s\S]*?(?=## Tech Stack)/, "");
+      await box.edit("docs/05-prd.md", /## Problem[\s\S]*?(?=## Goals)/, "");
       assert.doesNotMatch(await box.ok("doctor"), /Without markers/);
     }));
 });

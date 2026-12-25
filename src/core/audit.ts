@@ -1,11 +1,11 @@
 import type { Registry, TemplateSpec } from "./pack.js";
 import { findBlocks, neutralize } from "./blocks.js";
-import { CONTEXT_FILE, contextGaps, type ProjectContext } from "./context.js";
+import { CONTEXT_FILE, contextGaps, contextTitle, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, linesToText, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
 import { hasPlaceholder, isUnknown, plainLine, withoutPlaceholders } from "./placeholder.js";
 import { FIELDS } from "./headings.js";
 import { findDrift, findGaps, findProblems, type Gap, type Problem } from "./problems.js";
-import { collectAnswers, parseQuestions, type Question } from "./questions.js";
+import { QUESTIONS, collectAnswers, parseQuestions, type Question } from "./questions.js";
 import { decideScope, type Scope } from "./scope.js";
 import { TABLE } from "./requirements.js";
 import { blockField, comesFromQuestions } from "./template.js";
@@ -298,6 +298,23 @@ function average(values: number[]): number {
 /** Rounds down, so 100% always means that nothing is left. */
 function percent(value: number): number {
   return Math.floor(value * 100 + 1e-9);
+}
+
+/**
+ * How many texts are left to write. One missing fact can leave a section empty in several documents, so it
+ * counts once. A field or a question that is still open has a number of its own, so what waits for it does not count.
+ */
+export function countUnfinished({ documents, questions, openQuestions, contextGaps }: ProjectAudit): number {
+  const open = new Set(questions.filter((question) => !question.answered).map((question) => question.id));
+  const asked = new Set([...contextGaps, ...QUESTIONS.flatMap(({ id, field }) => (field && open.has(id) ? [contextTitle(field)] : []))]);
+  const parts = new Set<string>();
+  for (const { file, required, sections } of documents) {
+    for (const { title, status, contextHeading, fromQuestions } of required ? sections : []) {
+      if (status === "done" || (contextHeading ? asked.has(contextHeading) : fromQuestions && openQuestions)) continue;
+      parts.add(contextHeading ?? `${file}\n${title}`);
+    }
+  }
+  return parts.size;
 }
 
 export interface AuditInput {

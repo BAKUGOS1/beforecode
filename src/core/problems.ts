@@ -1,6 +1,6 @@
 import type { DocumentAudit, SectionAudit } from "./audit.js";
 import { CONTEXT_FILE, parseContextDetails, type NotUsed, type ProjectContext } from "./context.js";
-import { isUnknown, plainLine } from "./placeholder.js";
+import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { QUESTIONS_FILE, type Answers } from "./questions.js";
 import { isMust, textKey, type Requirement } from "./requirements.js";
 import type { Scope } from "./scope.js";
@@ -20,7 +20,7 @@ export interface Problem {
 
 /** Something worth a look that does not block the start. Only `check --strict` fails on it. */
 export interface Gap {
-  kind: "outdated" | "no-criteria" | "no-test" | "no-task" | "duplicate-id" | "not-in-context" | "no-requirement" | "not-used";
+  kind: "outdated" | "no-criteria" | "no-test" | "no-task" | "undecided" | "duplicate-id" | "not-in-context" | "no-requirement" | "not-used";
   message: string;
   file: string;
   fix: string;
@@ -83,8 +83,10 @@ export function findProblems({ documents, trace, drift, scope, context, path }: 
       fix: `${settle(row.id || "that row", row.file)} If it belongs in v1, change ${contextPath}.`
     });
   }
+  const hasRows = trace.requirements.length + trace.undecided.length > 0;
   for (const { id, from, file } of trace.unknownRefs) {
-    problems.push({ kind: "unknown-id", message: `${from} names ${id}, which does not exist`, file: path(file), fix: `Correct the id in ${path(file)}, or add ${id}.` });
+    const add = hasRows || !/^FR/i.test(id) ? `or add ${id}.` : `or give the plan requirements with ids. ${firstRequirement(documents, path).fix}`;
+    problems.push({ kind: "unknown-id", message: `${from} names ${id}, which does not exist`, file: path(file), fix: `Correct the id in ${path(file)}, ${add}` });
   }
   const circle = findCircle(trace.tasks);
   if (circle) {
@@ -117,6 +119,14 @@ export function howToFill({ contextHeading, fromQuestions, fromType }: SectionAu
   return fromType && hasContext ? { where: file, fix: "Run beforecode init to add what this project type asks for." } : { where: file };
 }
 
+/** Where a plan that has no requirement with an id gets its first one. */
+function firstRequirement(documents: DocumentAudit[], path: Findings["path"]): Pick<Gap, "file" | "fix"> {
+  const prd = documents.find((doc) => doc.file && doc.template === "prd")?.file;
+  if (prd) return { file: path(prd), fix: `Add a table with the columns ID, Requirement, Priority and Acceptance Criteria to ${path(prd)}, and number the features FR-001, FR-002 and so on.` };
+  const lacksTable = documents.some((doc) => doc.file && doc.sections.some((section) => section.status === "missing" && section.fromType));
+  return { file: path(CONTEXT_FILE), fix: lacksTable ? "Run beforecode init to add what this project type asks for." : "Run beforecode add prd. It has a row for each feature." };
+}
+
 export function findGaps({ documents, trace, drift, scope, context, contextFile, path }: Findings): Gap[] {
   const contextPath = path(CONTEXT_FILE);
   const gaps: Gap[] = drift.outdated.map((file) => ({ kind: "outdated", message: `${path(file)} is behind the project context`, file: path(file), fix: "Run beforecode sync." }));
@@ -130,17 +140,29 @@ export function findGaps({ documents, trace, drift, scope, context, contextFile,
   add("no-criteria", must.filter((item) => isUnknown(item.criteria)), (names) => `no acceptance criteria for ${names}`, file, `Write in ${file} how to check that it works.`);
   // A row without a readable id cannot be named, so a missing link says nothing about it.
   const named = must.filter((item) => isReadableId(item.id));
-  const home = (templates: string[], first?: string) => path(first ?? documents.find((doc) => doc.file && templates.includes(doc.template))?.file ?? source);
-  const testFile = home(["qa-test-plan"], trace.tests[0]?.file);
-  const taskFile = home(["build-plan", "implementation-plan"], trace.tasks[0]?.file);
-  if (trace.testsTraceable) add("no-test", named.filter((item) => !item.tests.length), (names) => `no test names ${names}`, testFile, `Put the id in the Requirement column of a test in ${testFile}.`);
-  if (trace.tasksTraceable) add("no-task", named.filter((item) => !item.tasks.length), (names) => `no task names ${names}`, taskFile, `Put the id in the Requirement column of a task in ${taskFile}.`);
+  const home = (kind: string, templates: string[], first?: string) => {
+    const name = first ?? documents.find((doc) => doc.file && templates.includes(doc.template))?.file;
+    return name ? { where: path(name), fix: `Put the id in the Requirement column of a ${kind} in ${path(name)}.` } : { where: file, fix: `Run beforecode add ${templates[0]}, then write a ${kind} with the id in its Requirement column.` };
+  };
+  const test = home("test", ["qa-test-plan"], trace.tests[0]?.file);
+  const task = home("task", ["build-plan", "implementation-plan"], trace.tasks[0]?.file);
+  if (trace.testsTraceable) add("no-test", named.filter((item) => !item.tests.length), (names) => `no test names ${names}`, test.where, test.fix);
+  const idle = named.filter((item) => !item.tasks.length);
+  if (trace.tasksTraceable) add("no-task", idle, (names) => `no task names ${names}`, task.where, task.fix);
+  if (!trace.tasks.length && !idle.length && documents.some((doc) => doc.file)) gaps.push({ kind: "no-task", message: "no task is written yet", file: task.where, fix: "Run beforecode next --task to see where the first one belongs." });
+
+  const rows = new Set(scope.undecided.map((item) => textKey(item.text)));
+  const undecided = [...scope.undecided.map((item) => name(item.id, item.text || "TBD")), ...(context?.features ?? []).filter((item) => !isDecided(item) && !rows.has(textKey(item))).map((item) => `"${item}"`)];
+  if (undecided.length) gaps.push({ kind: "undecided", message: `not decided yet: ${some(undecided)}`, file: scope.undecided.length ? path(scope.undecided[0]!.file) : contextPath, fix: `Write what is decided in ${contextPath} and in the requirement, or set the priority to Later.` });
 
   const repeated = [trace.requirements, trace.tasks].flatMap((rows) => [...groupBy<{ id: string; file: string }>(rows.filter((row) => row.id), (row) => idKey(row.id)).values()]).filter((rows) => rows.length > 1);
   if (repeated.length) {
     gaps.push({ kind: "duplicate-id", message: `more than one row has the id ${some(repeated.map((rows) => rows[0]!.id))}`, file: path(repeated[0]![1]!.file), fix: "Give each row an id of its own, and correct the rows that name it." });
   }
 
+  if (context?.features.some(isDecided) && !trace.requirements.length && !trace.undecided.length && !drift.outdated.length) {
+    gaps.push({ kind: "no-requirement", message: "no requirement has an id yet, so no test and no task can name one", ...firstRequirement(documents, path) });
+  }
   if (context && source && !drift.outdated.includes(source)) {
     const isRenamed = scope.missing.length ? "If it is one of the features without a row, use the same words for both. If not, add" : "Add";
     add("not-in-context", scope.extra, (names) => `not an MVP feature in the project context: ${names}`, file, `${isRenamed} it to ${contextPath} and run beforecode sync, or set its priority to Later.`);

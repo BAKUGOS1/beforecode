@@ -212,7 +212,7 @@
       "label": "Portfolio",
       "bestFor": "Portfolio or personal website",
       "documents": ["project-brief", "ux-flows", "ui-system", "build-plan", "qa-test-plan"],
-      "sections": { "ux-flows": "ux-flows.portfolio.md" },
+      "sections": { "project-brief": "project-brief.portfolio.md", "ux-flows": "ux-flows.portfolio.md" },
       "keywords": ["portfolio", "personal website", "personal site"]
     },
     "saas": {
@@ -248,7 +248,7 @@
         "qa-test-plan",
         "implementation-plan"
       ],
-      "sections": { "prd": "prd.crm.md", "database-schema": "database-schema.crm.md" },
+      "sections": { "prd": "prd.crm.md", "trd": "trd.crm.md", "database-schema": "database-schema.crm.md" },
       "keywords": ["crm", "erp", "sales pipeline", "sales team", "lead management", "lead tracker", "lead tracking", "manage leads", "deal tracker", "lead?", "deal?", "customer relationship"]
     },
     "ecommerce": {
@@ -265,6 +265,7 @@
         "api-documentation",
         "permission-matrix",
         "qa-test-plan",
+        "implementation-plan",
         "deployment-plan"
       ],
       "sections": { "prd": "prd.ecommerce.md" },
@@ -312,6 +313,11 @@
       "bestFor": "Public library, CLI, or developer tool",
       "documents": ["project-brief", "prd", "trd", "build-plan", "qa-test-plan", "deployment-plan"],
       "sections": { "trd": "trd.opensource.md", "deployment-plan": "deployment-plan.opensource.md" },
+      "questions": [
+        { "id": "screens", "text": "Which commands, functions or settings are critical for the first version?" },
+        { "id": "tech", "text": "Which language, runtime and main libraries should be used?" },
+        { "id": "data", "text": "What does it read, write or send, and what must stay private?" }
+      ],
       "keywords": ["open source", "npm package", "cli", "developer tool", "sdk"]
     }
   },
@@ -364,6 +370,13 @@
     "Generated from docs/00-project-context.md. Do not invent missing requirements.",
     "Declared preferences: TBD",
     "| FR-001 | TBD — derive only from confirmed MVP features: TBD | Must | TBD |",
+    "| Frontend | TBD | TBD |",
+    "| Backend | TBD | TBD |",
+    "| Database | TBD | TBD |",
+    "- Login: TBD",
+    "- Access control: TBD",
+    "- In scope: TBD",
+    "- Out of scope: TBD",
     ["- UI:", "- API:", "- Integration:"],
     ["Entry → Action → Confirmation → Next step"],
     ["- Empty:", "- Error:", "- Loading:"],

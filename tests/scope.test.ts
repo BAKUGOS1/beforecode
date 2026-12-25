@@ -158,7 +158,8 @@ test("an empty context field is one problem that names the right heading and fil
       file: CONTEXT,
       fix: 'Fill in "Out of Scope for v1" in docs/00-project-context.md, or write N/A there. Then run beforecode sync.'
     }]);
-    assert.equal(nextSteps[0], problems[0]!.fix);
+    // Its question is open again too, and next asks that first.
+    assert.deepEqual([/^Answer 1 open question/.test(nextSteps[0]), nextSteps[1]], [true, problems[0]!.fix]);
     await box.edit(CONTEXT, "## Out of Scope for v1\n\n- TBD", "## Out of Scope for v1\n\n- N/A");
     await box.ok("sync");
     assert.equal((await box.json("check")).ready, true, "the advice works");
