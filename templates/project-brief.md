@@ -1,33 +1,33 @@
 # {{projectName}} Project Brief
 
-## Source Context
-
-{{sourceContext}}
-
 ## One-line Summary
 
-{{idea}}
+{{block:idea}}
 
 ## Problem Statement
 
-{{problem}}
+{{block:problem}}
 
 ## Target Users
 
-{{targetUsers}}
+{{block:users}}
 
 ## Goals
 
-- TBD — confirm goals from the source context.
+<!-- What should be true for users or the business once v1 is live? -->
+
+- TBD
 
 ## MVP Scope
 
-{{mvpFeatures}}
+{{block:features}}
 
 ## Out of Scope
 
-{{outOfScope}}
+{{block:out-of-scope}}
 
 ## Success Criteria
 
-TBD — define the measurable outcome that proves v1 worked.
+<!-- Which number proves that v1 worked, and by when? -->
+
+TBD

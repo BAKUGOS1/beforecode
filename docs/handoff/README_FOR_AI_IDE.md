@@ -13,6 +13,7 @@ This ZIP contains the CLI implementation files for the `beforecode` repository.
 ```bash
 npm install
 npm test
+npm run build
 node ./bin/beforecode.js help
 node ./bin/beforecode.js list
 node ./bin/beforecode.js init --type saas --docs tmp-docs

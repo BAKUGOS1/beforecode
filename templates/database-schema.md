@@ -2,27 +2,32 @@
 
 ## Overview
 
-Describe the data model.
+<!-- Which database, and the main idea behind the data model -->
+
+TBD
 
 ## Entities
 
 | Table | Purpose |
 |---|---|
-| users | User accounts |
+| TBD | TBD |
 
-## Table Definition
+## Table Definitions
 
-### users
+<!-- One heading per table, with its fields -->
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| id | uuid | yes | Primary key |
-| created_at | timestamptz | yes | Audit field |
+| TBD | TBD | TBD | TBD |
 
 ## Relationships
+
+<!-- Which tables point to each other, and what happens on delete -->
 
 - TBD
 
 ## Indexes and Constraints
+
+<!-- Unique values, limits, and the queries that must be fast -->
 
 - TBD

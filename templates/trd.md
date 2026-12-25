@@ -1,40 +1,44 @@
 # Technical Requirements Document
 
-## Source Context
-
-{{sourceContext}}
-
 ## Architecture Overview
 
-TBD — choose the simplest architecture that supports the confirmed scope.
+<!-- The simplest structure that supports the confirmed scope -->
+
+TBD
+
+## Declared Preferences
+
+{{block:tech}}
 
 ## Tech Stack
 
-Declared preferences: {{techPreferences}}
-
 | Layer | Choice | Reason |
 |---|---|---|
-| Frontend | TBD | Confirm before implementation |
-| Backend | TBD | Confirm before implementation |
-| Database | TBD | Confirm before implementation |
+| Frontend | TBD | TBD |
+| Backend | TBD | TBD |
+| Database | TBD | TBD |
 
 ## System Components
 
-- TBD — derive components from confirmed product requirements.
+<!-- The main parts and what each one is responsible for -->
+
+- TBD
 
 ## Data Flow
 
-```text
-Client → service boundary → persistence layer
-```
+<!-- How data moves between the parts -->
+
+TBD
 
 ## Reliability and Security
 
-- Auth: TBD
-- Authorization: TBD
+- Login: TBD
+- Access control: TBD
 - Logging: TBD
 - Error handling: TBD
 
 ## Deployment Notes
+
+<!-- Where it runs and what it needs -->
 
 - TBD

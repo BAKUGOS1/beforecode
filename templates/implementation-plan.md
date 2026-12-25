@@ -2,33 +2,26 @@
 
 ## Goal
 
-Describe what will be built.
+<!-- What exists at the end of this plan? -->
 
-## Inputs
-
-- Project Brief
-- PRD
-- TRD
-- Database Schema
-- API Documentation
-- QA Test Plan
+TBD
 
 ## Phases
 
-### Phase 1: Foundation
+<!-- Small steps that each end in something you can show -->
 
-- Setup project structure
-
-### Phase 2: Core Features
-
-- Build main flows
-
-### Phase 3: Verification
-
-- Run tests and review docs
+| Phase | Outcome | Done when |
+|---|---|---|
+| 1 | TBD | TBD |
 
 ## Task Table
 
-| Task | Owner | Status |
-|---|---|---|
-|  |  |  |
+| Task | Requirement | Owner | Status |
+|---|---|---|---|
+| TBD | TBD | TBD | TBD |
+
+## Risks and Dependencies
+
+<!-- What could block a phase? -->
+
+- TBD

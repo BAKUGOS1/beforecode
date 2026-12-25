@@ -2,27 +2,36 @@
 
 ## Research Objective
 
-What decisions should this research support?
+<!-- Which decision should this research support? -->
 
-## Market / User Context
+TBD
 
-Summarize the relevant context.
+## Market and User Context
 
-## Competitor / Reference Products
+<!-- What is the situation today, and how do people solve the problem now? -->
+
+TBD
+
+## Competitor and Reference Products
 
 | Product | Strength | Gap |
 |---|---|---|
-|  |  |  |
+| TBD | TBD | TBD |
 
 ## User Expectations
 
-- Expectation 1
-- Expectation 2
+<!-- What do users already take for granted from similar products? -->
+
+- TBD
 
 ## Recommended Direction
 
-State the product and technical direction supported by evidence.
+<!-- Which direction does the evidence support, and why? -->
+
+TBD
 
 ## References
 
--
+<!-- Links, interviews and data behind the points above -->
+
+- TBD

@@ -2,33 +2,30 @@
 
 ## Principles
 
-- Clear
-- Consistent
-- Accessible
+<!-- Three words that decide between two designs -->
+
+- TBD
 
 ## Colors
 
 | Token | Value | Usage |
 |---|---|---|
-| primary |  |  |
+| primary | TBD | TBD |
 
 ## Typography
 
-Define font and scale.
+<!-- Fonts, sizes and line heights -->
+
+TBD
 
 ## Components
 
-- Buttons
-- Inputs
-- Cards
-- Tables
-- Navigation
-- Dialogs
+<!-- The components v1 needs -->
+
+- TBD
 
 ## States
 
-- Loading
-- Empty
-- Success
-- Error
-- Disabled
+<!-- How loading, empty, error, success and disabled look -->
+
+- TBD

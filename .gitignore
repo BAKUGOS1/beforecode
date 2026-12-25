@@ -5,3 +5,5 @@ node_modules/
 !.env.example
 tmp-docs/
 beforecode-pack-test/
+dist/
+.test-build/

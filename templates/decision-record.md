@@ -1,27 +1,31 @@
 # Decision Record
 
-## Title
+## Decision
 
-Short decision title.
+<!-- What was decided, in one sentence? -->
+
+TBD
 
 ## Status
 
-Proposed / Accepted / Superseded
+<!-- For example: accepted on 3 March by the product owner -->
+
+TBD
 
 ## Context
 
-Why is this decision needed?
+<!-- Why was a decision needed? -->
 
-## Decision
-
-What was decided?
+TBD
 
 ## Options Considered
 
 | Option | Pros | Cons |
 |---|---|---|
-|  |  |  |
+| TBD | TBD | TBD |
 
 ## Consequences
 
--
+<!-- What becomes easier, and what becomes harder? -->
+
+- TBD

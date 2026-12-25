@@ -5,8 +5,9 @@ Package name: `beforecode`
 ## Pre-publish checks
 
 ```bash
-npm install
+npm ci
 npm test
+npm run verify:package
 node ./bin/beforecode.js help
 node ./bin/beforecode.js list
 node ./bin/beforecode.js init --type saas --docs tmp-docs

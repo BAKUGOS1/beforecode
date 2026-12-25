@@ -2,28 +2,31 @@
 
 ## Objective
 
-Define how this project will be tested.
+<!-- What must be proven before release? -->
+
+TBD
 
 ## Scope
 
-- In scope:
-- Out of scope:
+- In scope: TBD
+- Out of scope: TBD
 
 ## Test Cases
 
-| ID | Area | Scenario | Expected Result | Priority |
+<!-- Include at least one test where something goes wrong -->
+
+| ID | Requirement | Scenario | Expected Result | Priority |
 |---|---|---|---|---|
-| TC-001 |  |  |  | High |
+| TC-001 | TBD | TBD | TBD | TBD |
 
-## Bug Report Format
+## Test Data and Environments
 
-- Title
-- Steps
-- Expected
-- Actual
-- Evidence
+<!-- Where tests run, and with which accounts and data -->
+
+TBD
 
 ## Exit Criteria
 
-- Critical tests pass
-- Known issues documented
+<!-- When is testing finished? -->
+
+- TBD

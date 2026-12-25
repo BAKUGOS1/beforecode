@@ -2,14 +2,18 @@
 
 ## Objective
 
-Break the next implementation phase into executable tasks.
+<!-- What does this round of work deliver? -->
+
+TBD
 
 ## Tasks
 
-| ID | Task | Dependency | Status |
+| ID | Task | Depends on | Status |
 |---|---|---|---|
-| BP-001 |  |  |  |
+| BP-001 | TBD | TBD | TBD |
 
 ## Verification
 
--
+<!-- How will you check that it works? -->
+
+- TBD

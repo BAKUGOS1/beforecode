@@ -1,5 +1,7 @@
 # Template Catalog
 
+This folder is the built-in template pack. `pack.json` says which project type uses which document. See [Template packs](../docs/template-packs.md) to make your own.
+
 Use only the documents your project needs. Start small and add depth when complexity, risk, team size, or compliance requires it.
 
 ## Discovery and Product

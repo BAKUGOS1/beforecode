@@ -6,7 +6,7 @@
 
 [![npm version](https://img.shields.io/npm/v/beforecode?color=cb3837&label=npm)](https://www.npmjs.com/package/beforecode)
 [![npm downloads](https://img.shields.io/npm/dm/beforecode?color=2563eb&label=downloads)](https://www.npmjs.com/package/beforecode)
-[![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-339933)](package.json)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933)](package.json)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-111827)](LICENSE)
 [![CLI test](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml/badge.svg)](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml)
@@ -14,7 +14,7 @@
 
 **Context-first project planning toolkit for humans and AI coding agents.**
 
-[Install](#install) · [Context-first flow](#context-first-flow) · [Commands](#commands) · [Project types](#project-types) · [Examples](#examples-and-references)
+[Install](#install) · [Context-first flow](#context-first-flow) · [Commands](#commands) · [Readiness](#honest-readiness) · [Project types](#project-types) · [Examples](#examples-and-references)
 
 </div>
 
@@ -26,10 +26,10 @@ BeforeCode creates a planning workspace that captures the real idea first, asks 
 
 | Without BeforeCode | With BeforeCode |
 |---|---|
-| Generic docs | Context-aware docs |
+| Generic docs | Docs filled from your own context |
 | Missing decisions hidden | Missing decisions become open questions |
-| PRD, TRD, QA drift apart | Docs share one source of truth |
-| Build starts before scope is clear | Build starts from reviewed context |
+| PRD, TRD, QA drift apart | One context file, carried over with `sync` |
+| "The docs exist" means ready | Ready means every section is filled in |
 
 ## Install
 
@@ -86,11 +86,10 @@ flowchart TD
 ## Quick start
 
 ```bash
-npx beforecode start
-npx beforecode check
-npx beforecode score
-npx beforecode doctor
-npx beforecode handoff --name "My App"
+npx beforecode start      # capture the idea and create the documents
+npx beforecode doctor     # see exactly what is left
+npx beforecode sync       # after editing the context file
+npx beforecode handoff    # before an AI agent starts coding
 ```
 
 Generated structure:
@@ -109,19 +108,50 @@ your-project/
     └── ...
 ```
 
+## Honest readiness
+
+`check`, `score` and `doctor` share one engine, so they always give the same number. A section counts only when someone wrote real content in it. Template text, `TBD` and empty tables count as nothing.
+
+```text
+$ npx beforecode doctor
+Small app: 17% ready
+Not ready yet: Problem not decided in the project context, ...
+
+04-prd.md  27%
+  - Problem: empty (comes from the project context)
+  - Goals: empty
+  - Functional Requirements: unfinished
+```
+
+The score shows how complete the plan is. It cannot judge whether the plan is good.
+
+Stop a build when the plan is not finished:
+
+```bash
+npx beforecode check --min-score 80
+```
+
+## One source of truth
+
+Edit `docs/00-project-context.md`, then run `npx beforecode sync`. The new values reach the other documents. Text you wrote or changed yourself stays as it is, and the old version of every changed file is saved in `.beforecode/backups/`.
+
 ## Commands
 
 | Command | Description |
 |---|---|
-| `beforecode start` | Capture project context first, then generate docs |
-| `beforecode start --from idea.md` | Generate docs from an idea/context file |
-| `beforecode init --type <type>` | Advanced quick-template mode |
-| `beforecode add <template>` | Add a single template |
-| `beforecode check` | Check which docs exist |
-| `beforecode score` | Show readiness by category |
-| `beforecode doctor` | Audit missing docs, shallow docs, config, and handoff readiness |
-| `beforecode handoff` | Generate `AGENTS.md` and AI handoff docs |
-| `beforecode list` | Show project types and templates |
+| `beforecode start` | Capture the project context, then create the documents |
+| `beforecode start --from idea.md` | The same, from an idea file |
+| `beforecode sync` | Carry changes of the context into the other documents |
+| `beforecode doctor` | Show exactly what is left to do |
+| `beforecode check` | List the required documents and how complete each one is |
+| `beforecode score` | Show readiness by area |
+| `beforecode handoff` | Write `AGENTS.md` and `ai-handoff.md` with the facts of the project |
+| `beforecode init --type <type>` | Create the documents without an interview, or only the missing ones |
+| `beforecode add <template>` | Add one document |
+| `beforecode list` | Show project types, templates and packs |
+| `beforecode pack new <folder>` | Create your own template pack |
+
+Every command accepts `--json`. Run `beforecode help <command>` for all options.
 
 ## Project types
 
@@ -136,10 +166,13 @@ your-project/
 | `ai-agent` | Tool-using or autonomous AI agent |
 | `opensource` | Public library, CLI, or developer tool |
 
+Need another type? [Make a template pack](docs/template-packs.md) with JSON and Markdown, no code.
+
 ## Safety defaults
 
-- Existing files are not overwritten unless `--force` is passed.
-- `--dry-run` previews generated files without writing.
+- Existing files are not replaced unless `--force` is passed, and the old version is backed up first.
+- `--dry-run` shows every change without writing.
+- Nothing is written outside the project folder.
 - Missing context is written as `TBD` instead of being invented.
 - `.beforecoderc.json` saves project settings for future commands.
 
@@ -151,12 +184,14 @@ your-project/
 - [Browser QA Agent reference pack](examples/browser-qa-agent/README.md)
 - [Example quality standard](examples/example-quality-standard.md)
 - [CLI usage guide](docs/cli-usage.md)
+- [Template packs](docs/template-packs.md)
 - [Release runbook](docs/releasing.md)
 - [Reference material](docs/references.md)
 
 ## Requirements
 
-- Node.js 18 or later
+- Node.js 20 or later
+- No other packages are installed
 
 ## License
 

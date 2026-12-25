@@ -1,0 +1,355 @@
+{
+  "schema": 1,
+  "name": "beforecode-default",
+  "description": "The templates that come with BeforeCode",
+  "templates": {
+    "project-brief": {
+      "file": "project-brief.md",
+      "title": "Project Brief",
+      "category": "product",
+      "aliases": ["brief.md"],
+      "required": [
+        ["One-line Summary", "Summary", "Overview"],
+        ["Problem Statement", "Problem"],
+        ["Target Users", "Users"],
+        "Goals",
+        ["MVP Scope", "Scope"],
+        ["Out of Scope", "Non-goals"],
+        ["Success Criteria", "Success Metrics"]
+      ]
+    },
+    "research-report": {
+      "file": "research-report.md",
+      "title": "Research Report",
+      "category": "product",
+      "aliases": ["research.md"],
+      "required": [
+        ["Research Objective", "Objective"],
+        ["Competitor and Reference Products", "Competitor / Reference Products", "Competitors"],
+        ["Recommended Direction", "Recommendation"]
+      ]
+    },
+    "business-requirements": {
+      "file": "business-requirements.md",
+      "title": "Business Requirements",
+      "category": "product",
+      "aliases": ["brd.md"],
+      "required": [
+        ["Business Objective", "Objective"],
+        "Business Rules"
+      ]
+    },
+    "prd": {
+      "file": "prd.md",
+      "title": "Product Requirements",
+      "category": "product",
+      "aliases": ["product-requirements.md"],
+      "required": [
+        ["Goals", "Objectives"],
+        ["Non-goals", "Out of Scope"],
+        ["Users and Personas", "Personas", "Users", "Target Users"],
+        ["Functional Requirements", "Requirements"]
+      ]
+    },
+    "srs": {
+      "file": "srs.md",
+      "title": "Software Requirements Specification",
+      "category": "product",
+      "required": ["Scope", "Functional Requirements", "Acceptance Criteria"]
+    },
+    "release-scope": {
+      "file": "release-scope.md",
+      "title": "Release Scope",
+      "category": "product",
+      "required": ["Included", "Release Criteria"]
+    },
+    "ux-flows": {
+      "file": "ux-flows.md",
+      "title": "UX Flows",
+      "category": "experience",
+      "aliases": ["ux-flow.md", "user-flows.md"],
+      "required": [
+        ["Primary Journey", "User Journey", "Main Flow"],
+        ["Screens", "Core Screens"],
+        ["Empty, Error, and Loading States", "Error and Empty States"]
+      ]
+    },
+    "ui-system": {
+      "file": "ui-system.md",
+      "title": "UI System",
+      "category": "experience",
+      "aliases": ["design-system.md"],
+      "required": [
+        ["Colors", "Colours"],
+        "Typography",
+        "Components"
+      ]
+    },
+    "permission-matrix": {
+      "file": "permission-matrix.md",
+      "title": "Permission Matrix",
+      "category": "experience",
+      "aliases": ["permissions.md"],
+      "required": [
+        "Roles",
+        ["Access Rules", "Access Matrix"]
+      ]
+    },
+    "trd": {
+      "file": "trd.md",
+      "title": "Technical Requirements",
+      "category": "engineering",
+      "aliases": ["technical-requirements.md"],
+      "required": [
+        ["Architecture Overview", "Architecture Recommendation", "Architecture"],
+        ["Tech Stack", "Modules", "System Components"],
+        ["Reliability and Security", "Security Notes", "Security"]
+      ]
+    },
+    "database-schema": {
+      "file": "database-schema.md",
+      "title": "Database Schema",
+      "category": "engineering",
+      "aliases": ["erd.md", "schema.md"],
+      "required": [
+        ["Entities", "Core Tables", "Tables"],
+        ["Relationships", "Relationship Summary"]
+      ]
+    },
+    "api-documentation": {
+      "file": "api-documentation.md",
+      "title": "API Documentation",
+      "category": "engineering",
+      "aliases": ["api-spec.md", "api.md"],
+      "required": [
+        ["Authentication", "API Principles"],
+        ["Endpoints", "Endpoint Format", "Lead Actions", "Actions"],
+        ["Errors", "Response Shape"]
+      ]
+    },
+    "decision-record": {
+      "file": "decision-record.md",
+      "title": "Decision Record",
+      "category": "engineering",
+      "aliases": ["adr.md"],
+      "required": ["Decision", "Context"]
+    },
+    "implementation-plan": {
+      "file": "implementation-plan.md",
+      "title": "Implementation Plan",
+      "category": "delivery",
+      "required": [
+        ["Goal", "Objective"],
+        ["Phases", "Milestones"]
+      ]
+    },
+    "build-plan": {
+      "file": "build-plan.md",
+      "title": "Build Plan",
+      "category": "delivery",
+      "required": [
+        ["Objective", "Goal"],
+        "Tasks",
+        "Verification"
+      ]
+    },
+    "qa-test-plan": {
+      "file": "qa-test-plan.md",
+      "title": "QA Test Plan",
+      "category": "quality",
+      "aliases": ["test-plan.md"],
+      "required": [
+        ["Objective", "Testing Strategy"],
+        ["Test Cases", "P0 Release Blockers"],
+        ["Exit Criteria", "Release Gate"]
+      ]
+    },
+    "deployment-plan": {
+      "file": "deployment-plan.md",
+      "title": "Deployment Plan",
+      "category": "delivery",
+      "aliases": ["release-plan.md"],
+      "required": [
+        "Release Steps",
+        ["Rollback Plan", "Rollback"]
+      ]
+    }
+  },
+  "types": {
+    "small": {
+      "label": "Small app",
+      "bestFor": "Prototype or small app",
+      "documents": ["project-brief", "prd", "build-plan", "qa-test-plan"],
+      "keywords": []
+    },
+    "portfolio": {
+      "label": "Portfolio",
+      "bestFor": "Portfolio or personal website",
+      "documents": ["project-brief", "ux-flows", "ui-system", "build-plan", "qa-test-plan"],
+      "keywords": ["portfolio", "personal website", "personal site"]
+    },
+    "saas": {
+      "label": "SaaS product",
+      "bestFor": "Multi-user SaaS product",
+      "documents": [
+        "project-brief",
+        "research-report",
+        "prd",
+        "ux-flows",
+        "trd",
+        "database-schema",
+        "api-documentation",
+        "permission-matrix",
+        "qa-test-plan",
+        "implementation-plan",
+        "deployment-plan"
+      ],
+      "keywords": ["saas", "subscription", "multi-tenant", "b2b", "workspaces"]
+    },
+    "crm": {
+      "label": "CRM or operations system",
+      "bestFor": "CRM, ERP, or operations system",
+      "documents": [
+        "business-requirements",
+        "research-report",
+        "prd",
+        "srs",
+        "permission-matrix",
+        "database-schema",
+        "api-documentation",
+        "qa-test-plan",
+        "implementation-plan"
+      ],
+      "keywords": ["crm", "erp", "sales pipeline", "lead", "deal", "customer relationship"]
+    },
+    "ecommerce": {
+      "label": "E-commerce or marketplace",
+      "bestFor": "Store or marketplace",
+      "documents": [
+        "project-brief",
+        "research-report",
+        "business-requirements",
+        "prd",
+        "ux-flows",
+        "trd",
+        "database-schema",
+        "api-documentation",
+        "permission-matrix",
+        "qa-test-plan",
+        "deployment-plan"
+      ],
+      "keywords": ["shop", "store", "marketplace", "ecommerce", "e-commerce", "cart", "checkout"]
+    },
+    "mobile": {
+      "label": "Mobile app",
+      "bestFor": "Mobile application",
+      "documents": [
+        "project-brief",
+        "prd",
+        "ux-flows",
+        "api-documentation",
+        "permission-matrix",
+        "qa-test-plan",
+        "implementation-plan",
+        "deployment-plan"
+      ],
+      "keywords": ["mobile app", "android", "ios", "flutter", "react native"]
+    },
+    "ai-agent": {
+      "label": "AI agent",
+      "bestFor": "Tool-using or autonomous AI agent",
+      "documents": [
+        "project-brief",
+        "research-report",
+        "prd",
+        "trd",
+        "database-schema",
+        "api-documentation",
+        "permission-matrix",
+        "qa-test-plan",
+        "implementation-plan",
+        "deployment-plan"
+      ],
+      "keywords": ["ai", "ai agent", "autonomous agent", "llm", "chatbot", "rag"]
+    },
+    "opensource": {
+      "label": "Open-source tool",
+      "bestFor": "Public library, CLI, or developer tool",
+      "documents": ["project-brief", "prd", "trd", "build-plan", "qa-test-plan", "deployment-plan"],
+      "keywords": ["open source", "npm package", "cli", "developer tool", "sdk"]
+    }
+  },
+  "boilerplate": [
+    "- TBD — confirm goals from the source context.",
+    "TBD — define the measurable outcome that proves v1 worked.",
+    "What decisions should this research support?",
+    "Summarize the relevant context.",
+    "- Expectation 1",
+    "- Expectation 2",
+    "State the product and technical direction supported by evidence.",
+    "What business outcome should the project create?",
+    "- KPI 1",
+    "- KPI 2",
+    "- Risk 1",
+    "- TBD — answer open questions before implementation.",
+    "- TBD — define measurable v1 success criteria.",
+    "Define formal software behavior.",
+    "What system or module is covered?",
+    "Define the first useful version.",
+    "Describe responsive behavior.",
+    "Define font and scale.",
+    "List actions that require approval.",
+    "TBD — choose the simplest architecture that supports the confirmed scope.",
+    "- TBD — derive components from confirmed product requirements.",
+    "Describe the data model.",
+    "Define API behavior and contracts.",
+    "Describe auth method.",
+    "Describe query behavior.",
+    "Short decision title.",
+    "Proposed / Accepted / Superseded",
+    "Why is this decision needed?",
+    "What was decided?",
+    "Describe what will be built.",
+    "Break the next implementation phase into executable tasks.",
+    "Define how this project will be tested.",
+    "Describe rollback steps.",
+    "Generated from docs/00-project-context.md. Do not invent missing requirements.",
+    "Declared preferences: TBD",
+    "| FR-001 | TBD — derive only from confirmed MVP features: TBD | Must | TBD |",
+    ["- UI:", "- API:", "- Integration:"],
+    ["Entry → Action → Confirmation → Next step"],
+    ["- Empty:", "- Error:", "- Loading:"],
+    ["- Clear", "- Consistent", "- Accessible"],
+    ["| primary | | |"],
+    ["- Buttons", "- Inputs", "- Cards", "- Tables", "- Navigation", "- Dialogs"],
+    ["- Loading", "- Empty", "- Success", "- Error", "- Disabled"],
+    ["- Admin", "- Manager", "- User", "- Guest"],
+    [
+      "| Frontend | TBD | Confirm before implementation |",
+      "| Backend | TBD | Confirm before implementation |",
+      "| Database | TBD | Confirm before implementation |"
+    ],
+    ["Client → service boundary → persistence layer"],
+    ["- Auth: TBD", "- Authorization: TBD", "- Logging: TBD", "- Error handling: TBD"],
+    ["| users | User accounts |"],
+    ["### users", "| id | uuid | yes | Primary key |", "| created_at | timestamptz | yes | Audit field |"],
+    ["METHOD /api/resource"],
+    ["| 400 | Invalid request |"],
+    ["- Project Brief", "- PRD", "- TRD", "- Database Schema", "- API Documentation", "- QA Test Plan"],
+    [
+      "### Phase 1: Foundation",
+      "- Setup project structure",
+      "### Phase 2: Core Features",
+      "- Build main flows",
+      "### Phase 3: Verification",
+      "- Run tests and review docs"
+    ],
+    ["- In scope:", "- Out of scope:"],
+    ["| TC-001 | | | | High |"],
+    ["- Title", "- Steps", "- Expected", "- Actual", "- Evidence"],
+    ["- Critical tests pass", "- Known issues documented"],
+    ["- Local", "- Staging", "- Production"],
+    ["1. Review scope", "2. Run QA checklist", "3. Deploy", "4. Verify release"],
+    ["- Main flows work", "- Logs monitored", "- Support path ready"]
+  ]
+}

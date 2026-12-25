@@ -1,6 +1,6 @@
 {
   "name": "beforecode",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Spec-first project planning toolkit for humans and AI coding agents.",
   "type": "module",
   "bin": {
@@ -15,21 +15,28 @@
     "url": "https://github.com/BAKUGOS1/beforecode/issues"
   },
   "scripts": {
+    "clean": "node ./scripts/clean.mjs dist .test-build",
+    "build": "node ./scripts/clean.mjs dist && tsc",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "pretest": "node ./scripts/clean.mjs .test-build && tsc -p tsconfig.test.json",
+    "test": "node ./scripts/test.mjs",
     "cli": "node ./bin/beforecode.js",
-    "test": "node --test",
-    "test:cli": "node ./bin/beforecode.js help && node ./bin/beforecode.js list",
-    "prepublishOnly": "node ./scripts/verify-package.mjs"
+    "verify:package": "npm run build && node ./scripts/verify-package.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test && npm run verify:package"
   },
   "files": [
     "assets",
     "bin",
-    "src",
+    "dist",
     "templates",
     "checklists",
     "prompts",
     "docs/cli-usage.md",
+    "docs/template-packs.md",
     "examples",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "keywords": [
@@ -41,9 +48,22 @@
     "qa",
     "cli"
   ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "author": "Mohit Kumar",
   "license": "MIT",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^7.1.2"
   }
 }
