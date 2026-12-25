@@ -58,7 +58,6 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: package
-      - run: npm publish ./*.tgz --access public --provenance
-        env:
-          # npm uses trusted publishing first. The token is only for the time before that is set up.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # npm trusts this workflow through "Trusted Publisher" in the package settings on npmjs.com,
+      # so no token is stored. The verbose log says why, if npm ever refuses.
+      - run: npm publish ./*.tgz --access public --provenance --loglevel verbose

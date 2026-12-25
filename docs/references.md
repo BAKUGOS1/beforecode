@@ -10,7 +10,7 @@ BeforeCode does not require these resources to use the CLI. They are included so
 |---|---|---|
 | npm package publishing | [Creating and publishing unscoped public packages](https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/) | Defines how public unscoped packages such as `beforecode` are published. |
 | npm provenance | [Generating provenance statements](https://docs.npmjs.com/generating-provenance-statements/) | Guides supply-chain metadata for packages published from CI. |
-| npm trusted publishing | [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers/) | Recommended future release path to avoid long-lived npm tokens. |
+| npm trusted publishing | [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers/) | The release workflow publishes this way, so no npm token is stored. |
 | Semantic versioning | [Semantic Versioning 2.0.0](https://semver.org/) | Versioning model for published releases and breaking changes. |
 | Changelog format | [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) | Structure for readable release history. |
 
@@ -20,7 +20,7 @@ BeforeCode does not require these resources to use the CLI. They are included so
 |---|---|---|
 | Workflow syntax | [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) | Source of truth for CI and manual release workflow configuration. |
 | Manual workflow runs | [Triggering a workflow](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow) | Used for the protected manual release workflow. |
-| Workflow secrets | [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/using-secrets-in-github-actions) | Guides safe handling of npm tokens and other credentials. |
+| Workflow secrets | [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/using-secrets-in-github-actions) | Guides safe handling of credentials. The release needs none. |
 
 ## Documentation and Diagram References
 

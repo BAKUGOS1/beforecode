@@ -69,7 +69,7 @@ export async function createPack(cwd: string, folder: string): Promise<{ files: 
       "launch-notes": { file: "launch-notes.md", title: "Launch Notes", category: "delivery", required: ["Audience", "Message"] }
     },
     types: {
-      [name]: { label: "My project type", bestFor: "Describe when to use it", documents: ["project-brief", "prd", "launch-notes"], keywords: [] }
+      [name]: { label: "My project type", bestFor: "Describe when to use it", documents: ["project-brief", "prd", "launch-notes", "build-plan", "qa-test-plan"], keywords: [] }
     }
   };
   const template = "# {{projectName}} Launch Notes\n\n## Audience\n\n{{block:users}}\n\n## Message\n\n<!-- What should people remember after reading the announcement? -->\n\nTBD\n";

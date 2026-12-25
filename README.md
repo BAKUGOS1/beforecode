@@ -12,7 +12,7 @@
 [![CLI test](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml/badge.svg)](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml)
 [![GitHub stars](https://img.shields.io/github/stars/BAKUGOS1/beforecode?style=social)](https://github.com/BAKUGOS1/beforecode/stargazers)
 
-**Context-first project planning toolkit for humans and AI coding agents.**
+**Your coding agent guesses what you did not decide.<br />BeforeCode shows you what that is, before it writes code.**
 
 [What you get](#what-you-get) · [Install](#install) · [Commands](#commands) · [Readiness](#honest-readiness) · [Project types](#project-types) · [Examples](#examples-and-references)
 
@@ -20,11 +20,13 @@
 
 ---
 
-BeforeCode turns a short idea into a project plan in Markdown: requirements, tests, tasks and open questions. It shows what nobody has decided yet, and it writes an `AGENTS.md` that a coding agent can follow. It runs on your computer, calls no AI model and no other service, and installs no other packages.
+Write one page about your idea. BeforeCode turns it into requirements, tests and tasks in Markdown and lists every open decision. Then it gives your agent one task at a time, with how to check it and what not to build.
+
+No AI calls, no account, no other packages. You answer the questions. Your agent can write the rest with `npx beforecode handoff --skill`, and it must ask you instead of guessing.
 
 ## What you get
 
-You write one page, `idea.md`:
+**1. You write one page**, `idea.md`:
 
 ```md
 # Table Book
@@ -51,45 +53,35 @@ Guests call during dinner. Nobody picks up, and tables stay empty.
 - Online payment
 ```
 
-`npx beforecode start --from idea.md` makes the documents. Then `doctor` says what is left. This is its real output, shortened at the `...`:
+**2. It shows what nobody has decided.** `npx beforecode start --from idea.md` makes the documents, and `npx beforecode doctor` says what is left. This is its real output, shortened at the `...`:
 
 ```text
-$ npx beforecode doctor
 Small app: 30% ready
-Not ready yet: 16 unfinished sections, 9 open questions.
-
-docs/04-prd.md  50%
-  - Goals: empty (comes from the project context)
-  - Functional Requirements: unfinished
+Not ready yet: 10 unfinished sections, 9 open questions.
 ...
 Open questions:
   - What is the main success metric for v1?
   - What is the first successful action a new user should complete?
 ...
-Gaps, which do not block the start:
-  - No acceptance criteria for FR-001, FR-002, FR-003. Write in docs/04-prd.md how to check that it works.
-...
-Next steps:
-1. Fill in "Goals" in docs/00-project-context.md, or write N/A there. Then run beforecode sync.
 ```
 
-When the plan is finished, `npx beforecode handoff` writes what a coding agent reads first. These lines are from the [`AGENTS.md` of the CRM example](examples/saas-crm-pro/AGENTS.md):
+**3. Your agent gets one task at a time.** When the plan is ready, `npx beforecode next` shows what to build and how to check it. This is a task of the [finished CRM example](examples/saas-crm-pro/README.md), shortened in the same way:
 
-```md
-### Build in v1
+```text
+6 of 19 tasks marked done.
 
-- FR-004 (Must): Create and edit leads. Done when: A name and a phone number are enough. A wrong field shows its message beside it, and the typed text stays when saving fails
-- FR-005 (Must): Stop a second lead with the same phone number. Done when: The number is refused in any spelling, such as with spaces or without the country code. The message links to the existing lead when the person may see it
+Next task: BP-007: Build the lead list with search, filters, sorting and pages
 ...
-### Do not build in v1
+FR-007 (Must): Search, filter and sort the lead list
+  Done when: Search finds name, phone and email. Filters: owner, status, source, tag, overdue, archived. ...
 
-- Native mobile apps
-- Marketing automation and email campaigns
+Tests that must pass (docs/10-qa-test-plan.md):
+  - TC-012: Search by name, phone and email, combine two filters, sort by each field, open page 2. ...
 ...
-### Decisions
-...
-- What counts as a duplicate? **The same phone number inside one organization, archived leads included. A lead has one phone number in v1.**
+Build only this. Run the project commands and check the acceptance criteria. Then run beforecode done BP-007.
 ```
+
+The agent reads the rest in [`AGENTS.md`](examples/saas-crm-pro/AGENTS.md): what to build, what not to build, your decisions and the questions that are still open.
 
 ## Why BeforeCode?
 
@@ -205,6 +197,7 @@ Each type has its own documents, and most have their own sections, such as "Refu
 - [SaaS CRM Pro](examples/saas-crm-pro/README.md): a finished plan, from one page to a plan that passes `beforecode check --strict`
 - [Examples gallery](examples/README.md), with two older plans that were written by hand
 - [CLI usage guide](docs/cli-usage.md) and [template packs](docs/template-packs.md)
+- [Use it as a library](docs/cli-usage.md#use-it-as-a-library) in an editor plugin or your own tool
 - [Changelog](CHANGELOG.md) and [roadmap](docs/cli-roadmap.md)
 - [Contributing](CONTRIBUTING.md), [support](SUPPORT.md) and [security](SECURITY.md)
 

@@ -17,7 +17,7 @@ AI coding agents work better with bounded objectives, approved source documents,
 ## One Task at a Time
 
 1. `beforecode next` shows one task with its requirements, tests and commands.
-2. The agent builds only that task and checks every acceptance criterion.
+2. The agent builds only that task and checks every acceptance criterion. When other open tasks work on the same requirement, it checks what this task can already show, and the last of them has to pass all.
 3. `beforecode done <task-id>` marks it. Nobody may mark work that was not checked.
 
 `beforecode handoff --skill` writes these rules as a skill for Claude Code and Codex.

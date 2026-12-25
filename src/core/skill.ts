@@ -23,8 +23,8 @@ export function renderSkill(contextPath: string): string {
 3. Do only that one thing.
    - A gap: ask the person, write their answer where \`next\` says, and run \`npx beforecode sync\`.
    - A task: build it, and nothing that is not in v1.
-4. For a task, run the project commands and check every acceptance criterion and linked test. If the plan has no commands, ask how to run the project and write the commands below Commands in \`${contextPath}\`.
-5. If all of it passed, run \`npx beforecode done <task-id>\` with the id of the task.
+4. For a task, run the project commands and check every acceptance criterion and linked test. When \`next\` says that another open task works on the same requirement or test, check only what this task can already show. If the plan has no commands, ask how to run the project and write the commands below Commands in \`${contextPath}\`.
+5. If all of that passed, run \`npx beforecode done <task-id>\` with the id of the task.
 6. Say what changed, how you checked it and what is left. Then go back to step 2.
 
 Add \`--json\` to read the result as data. In \`next --json\`, \`kind\` is one of these:

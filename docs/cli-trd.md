@@ -36,6 +36,7 @@ The main modules in `src/core/`:
 
 - Readiness is decided in one place, `auditProject()` in `src/core/audit.ts`. `next` only chooses from what it found and adds no rule of its own.
 - Whether a file is out of date is asked in one place, `Project.previewSync()`. It runs the real sync as a dry run, so `check`, `score`, `doctor` and `next` agree with `sync`.
+- What counts as "not decided" is only in `placeholder.ts`: `isDecided()` for any text, and the wider `isOpenReply()` for the answer to a question.
 - A link between a requirement, a test and a task is an id that a person wrote. Similar words are never a link.
 - The output says "marked done" and "names", never "works" or "proven".
 - Files are written in one place, `applyChanges()` in `src/workspace/files.ts`. It checks the path, saves a backup, then swaps the file in. All checks are in `prepareChanges()`, which a dry run uses too. A file that changed after it was read stops the run.
@@ -47,14 +48,7 @@ The main modules in `src/core/`:
 - **New project type or document:** edit `templates/pack.json`, or make a [template pack](template-packs.md). A type can add sections and questions there without code.
 - **New command:** add one file in `src/cli/commands/` and list it in `index.ts`. The help follows on its own. A command works in the nearest folder with a plan. With `plan: "new"` it makes a plan in the current folder, and with `plan: "none"` it needs no plan.
 - **New word for an idea file:** add it to `headings.ts`.
-- **Another interface:** import the engine.
-
-```js
-import { Project } from "beforecode";
-
-const project = await Project.open({ cwd: process.cwd() });
-console.log(project.audit().score);
-```
+- **Another interface:** import the engine, as in [Use it as a library](cli-usage.md#use-it-as-a-library). A type from Node must not reach `dist/index.d.ts`, and `verify:package` checks that.
 
 ## Settings file
 

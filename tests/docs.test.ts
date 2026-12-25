@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { test } from "node:test";
 import { COMMANDS } from "../src/cli/commands/index.js";
@@ -199,6 +200,23 @@ test("every beforecode command in the documentation is one the CLI accepts", nee
     if (problem) problems.push(`${page}: beforecode ${words.join(" ")}\n  ${problem}`);
   }
   assert.deepEqual(problems, []);
+});
+
+test("the sample output in the README is what the commands print", async () => {
+  const [idea, doctor, next] = [...read("README.md").replaceAll("\r\n", "\n").matchAll(/^```(?:md|text)\n([\s\S]*?)^```$/gm)].map((match) => match[1]!);
+  const compare = (sample: string, output: string) => {
+    for (const line of sample.split("\n").filter((text) => text && text !== "...")) assert.ok(output.includes(line.replace(/ \.\.\.$/, "")), `Not printed: ${line}`);
+  };
+  await Sandbox.use(async (box) => {
+    await box.write("idea.md", idea!);
+    await box.ok("start", "--from", "idea.md");
+    compare(doctor!, await box.ok("doctor"));
+  });
+  await Sandbox.use(async (box) => {
+    await cp(join(PACKAGE_ROOT, "examples", "saas-crm-pro"), box.cwd, { recursive: true });
+    await box.ok("done", ...[1, 2, 3, 4, 5, 6].map((number) => `BP-00${number}`));
+    compare(next!, await box.ok("next"));
+  });
 });
 
 test("the README lists every command", () => {

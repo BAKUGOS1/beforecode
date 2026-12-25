@@ -16,12 +16,17 @@ A plan now leads to the code: requirements, tests and tasks are linked, contradi
 - `beforecode add decision-record "Use Postgres"` makes numbered decision records.
 - Commands work from any subfolder. `--here` makes a separate plan inside another project.
 - Template packs can add sections and questions to a type, repeat a document, use weak keywords, and show goals, commands and answers.
+- Template packs can ask a question of BeforeCode in other words. The open-source type uses it, so a command line tool is not asked about screens and a login system.
+- A portfolio has a requirements table in its project brief, so its tests and tasks can be traced.
+- `Project.next()` and `Project.previewSync()` in the library give the same answers as the commands. The types compile without `@types/node`.
 - The SaaS CRM Pro example is now a finished plan made with BeforeCode. It passes the strict check.
 
 ### Changed
 
 - A plan is not ready while a required section is empty, a planned requirement is no longer in v1, a test or task names an id that does not exist, or tasks wait for each other.
 - `AGENTS.md` starts with the plan status and the commands. It lists each requirement with its id, priority and acceptance criteria.
+- `doctor` starts with the same step as `next`, and its headline counts a missing fact once.
+- The TRD has one section "Tech Stack" for the preferences and the choices, and no "Deployment Notes" where a deployment plan exists. Business Requirements show the goals and the success metric.
 - `init` also adds the sections and questions that an existing plan lacks. Before, it added only documents.
 - `sync` moves decided answers from the open questions into the project context.
 - Features below "Later" or "Won't have" are not part of v1, in the idea file and in the project context.
@@ -33,7 +38,8 @@ A plan now leads to the code: requirements, tests and tasks are linked, contradi
 ### Fixed
 
 - Many more headings and labels in idea files are understood, also common Hindi and Hinglish names.
-- "Not sure", "pata nahi" and "to be decided" count as not decided.
+- "Not sure", "we don't know yet", "pata nahi" and "to be decided" count as not decided, also at the end of a line. In a list, the doubt stays with its item.
+- `start` keeps the project type of an existing plan. Before, it could guess another one.
 - The project type is guessed more carefully. One word such as "store" or "lead" is not enough.
 - A small new wording of a feature keeps its row, priority and acceptance criteria. The id of a deleted requirement is not used again while a document still names it.
 - `sync` changes no byte outside the markers, also no line ending.
@@ -46,9 +52,10 @@ Your documents from 0.1, 0.2 and 0.3 keep working. A plan that was ready can now
 
 1. Run `npx beforecode init`. It adds the new documents, sections and questions of your project type and keeps your text. All types except `small` get something new.
 2. Fill them in, or write `N/A` where one does not apply.
-3. Run `npx beforecode sync`, which also brings `AGENTS.md` up to date, and then `npx beforecode doctor`. A plan from 0.1 has no context file yet. `npx beforecode start` adds it and keeps your documents.
+3. Run `npx beforecode sync`, which also brings `AGENTS.md` up to date, and then `npx beforecode doctor`. A plan from 0.1 has no context file yet. `npx beforecode start` adds it and keeps your documents and the project type.
+4. Run `npx beforecode handoff`. It replaces the `AGENTS.md` and `ai-handoff.md` of 0.1 and 0.2 when nobody has edited them. If you have, use `--force`, because `--merge` would leave the old text above the new plan.
 
-- `crm` and `mobile` now need a TRD. `ai-agent` now needs Agent Design and Evaluation Plan.
+- `crm` and `mobile` now need a TRD, and `ecommerce` an Implementation Plan. `ai-agent` now needs Agent Design and Evaluation Plan.
 - `crm` no longer needs an SRS, and `ai-agent` no longer needs a database schema and API documentation. If you have these files, they stay.
 - To add Goals or Commands to an old context file, write the heading `## Goals` or `## Commands` yourself. The [usage guide](docs/cli-usage.md#plans-from-older-versions) says how to show goals and answers in older documents.
 - In scripts, `--json` has new keys, and a wrong name on the command line now has the error code `USAGE`.

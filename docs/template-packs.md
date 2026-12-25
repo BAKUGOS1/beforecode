@@ -32,7 +32,7 @@ To try this example, replace the new `packs/health/pack.json`:
     "health": {
       "label": "Clinic software",
       "bestFor": "Patient records and appointments",
-      "documents": ["project-brief", "prd", "consent-plan", "qa-test-plan"],
+      "documents": ["project-brief", "prd", "consent-plan", "build-plan", "qa-test-plan"],
       "sections": { "prd": "prd.health.md" },
       "questions": [{ "id": "consent", "group": "Clinic", "text": "Who gives consent for a child?" }],
       "keywords": ["clinic", "patient", "doctor?"]
@@ -49,7 +49,7 @@ To try this example, replace the new `packs/health/pack.json`:
 | `repeatable` | Optional. `true` when a plan can hold many of this document, such as `decision-record`. Each one gets a title and a number |
 | `documents` | Templates in reading order, from this pack or from BeforeCode |
 | `sections` | Optional. Sections that this type adds to the end of a template. All of them are required |
-| `questions` | Optional. Questions that this type adds to `01-open-questions.md`. An `id` has small letters, digits and hyphens, and must be new in the pack and in BeforeCode |
+| `questions` | Optional. Questions that this type adds to `01-open-questions.md`. An `id` has small letters, digits and hyphens, and must be new in the pack. With an id of BeforeCode, such as `screens`, the type asks that question in its own words, and `group` is not needed |
 | `keywords` | Whole words or phrases in the idea that suggest this type. A word with `?` at the end is weak: it counts only when a second keyword matches |
 | `boilerplate` | Optional. Text from older versions of your templates that must not count as real content. A line is always ignored. A list of lines is ignored only when a section holds exactly those lines in a document that was made from an old template |
 
@@ -89,6 +89,8 @@ TBD
 | `answer-<question id>` | The answer to an open question |
 
 The questions of BeforeCode have the ids `idea`, `problem`, `features`, `scope`, `metric`, `users`, `first-action`, `screens`, `tech`, `data`, `integrations`, `critical`, `manual` and `limits`. The `questions` of your types work too, such as `answer-consent` above.
+
+`beforecode check --strict` follows each feature to a test and a task. So every type needs a document with the block `features-table`, such as `prd`, and the documents `qa-test-plan` and `build-plan` or `implementation-plan`.
 
 ## Sections for one type
 

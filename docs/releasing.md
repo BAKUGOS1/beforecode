@@ -10,6 +10,16 @@ The README on `main` describes the newest version. Publish in the same step as m
 
 The workflow stops when the tag, `package.json`, `package-lock.json`, `CITATION.cff` and `CHANGELOG.md` do not name the same version.
 
-Before the first release from GitHub, add this repository and `release.yml` as a [trusted publisher](https://docs.npmjs.com/trusted-publishers/) on npm. Until then the workflow uses the secret `NPM_TOKEN`.
+npm accepts the workflow through the [trusted publisher](https://docs.npmjs.com/trusted-publishers/) in the package settings on npmjs.com, so no token is stored. All of these must match:
+
+| Setting | Value |
+|---|---|
+| Organization or user | `BAKUGOS1` |
+| Repository | `beforecode` |
+| Workflow filename | `release.yml` |
+| Environment name | `npm-publish` |
+| Allowed actions | `npm publish` |
+
+If the publish step fails with `404` on `PUT https://registry.npmjs.org/beforecode`, npm did not accept the publisher. The package is not missing. Look for "OIDC" in the log, which names the reason, and compare the table with the settings.
 
 Never share npm tokens or passwords in a chat or with an AI tool.

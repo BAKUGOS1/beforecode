@@ -7,7 +7,7 @@ BeforeCode creates and checks planning documents inside a new or existing softwa
 | Begin | [Start a plan](#start-a-plan), [Create documents without an interview](#create-documents-without-an-interview) |
 | Work on the plan | [Change the plan](#change-the-plan), [See what is left](#see-what-is-left), [Link requirements, tests and tasks](#link-requirements-tests-and-tasks) |
 | Build | [Hand over to an AI agent](#hand-over-to-an-ai-agent), [Build one task at a time](#build-one-task-at-a-time) |
-| Automate | [Use it in CI](#use-it-in-ci), [Read the result in a script](#read-the-result-in-a-script) |
+| Automate | [Use it in CI](#use-it-in-ci), [Read the result in a script](#read-the-result-in-a-script), [Use it as a library](#use-it-as-a-library) |
 | Go on with an older plan | [Plans from older versions](#plans-from-older-versions) |
 
 ## Start a plan
@@ -31,7 +31,8 @@ The output says what was understood, what was kept in the idea, and what is stil
 - Features below a heading such as `Later`, `Phase 2` or `Nice to have` do not go into v1. Below `Won't have` or `Not in v1`, they go to "Out of Scope for v1".
 - `Success metrics`, `Screens`, `Data model`, `Integrations`, `Performance` or `Security` answer the matching open question.
 - `Commands` or `Setup` with a real command, such as `npm test`, fills "Commands". Agents run these to check their work.
-- All other text stays in the idea.
+- A doubt stays beside its item: in `Login, chat, not sure yet`, the chat is not decided and gets no requirement.
+- All other text stays in the idea. The output names the headings and lists that were not read as something else.
 
 Or pass everything as options:
 
@@ -39,7 +40,7 @@ Or pass everything as options:
 npx beforecode start --name "LeadDesk" --idea "CRM for small teams" --goals "no lost leads" --features "leads, follow-ups" --out "invoicing"
 ```
 
-Without `--type`, the project type is guessed from whole words in the idea, and the output says which words were used. To change it later, edit "Project Type" in `docs/00-project-context.md` and run `npx beforecode init`.
+Without `--type`, a project type that was saved before stays. Otherwise it is guessed from whole words in the idea, and the output says which words were used. To change it later, edit "Project Type" in `docs/00-project-context.md` and run `npx beforecode init`.
 
 ## Change the plan
 
@@ -65,7 +66,7 @@ Clients need one place to track work
 
 - Replace `TBD` after `Answer:`. Write a list as `Login, reports` on one line, or as one bullet per item below `Answer:`.
 - An answer about the idea, problem, users, features, scope or tech stack moves into the context file. The question then says `see 00-project-context.md`.
-- Only a decided answer moves. "Ask Ravi" and "Login, TBD" stay where they are, and the question or field stays open. If both files hold different answers, `sync` changes neither and tells you.
+- Only a decided answer counts. "Ask Ravi", "we don't know yet" and "Login, TBD" stay where they are, and the question stays open everywhere. If both files hold different answers, `sync` changes neither and tells you.
 - Questions that the context answers are ticked. They open again if you remove the answer.
 - You can add questions of your own. `AGENTS.md` lists them with the others.
 
@@ -75,7 +76,7 @@ Clients need one place to track work
 - The Priority and Acceptance Criteria cells are yours, although the table stands between markers.
 - A small new wording, such as "Login" to "Login with a code", keeps the row. If `sync` is not sure, it adds a new row and names both.
 - When a feature leaves the context, its row stays and the plan is not ready until you settle it. Set the priority to `Won't` or `Later`. Delete the row only if no test or task names it.
-- To rebuild the table from the context, delete all its rows and run `sync`. The ids start at FR-001 again. Your old priorities and criteria are in the backup.
+- To rebuild the table from the context, delete all its rows and run `sync`. The ids start at FR-001 again only when no other document names an FR id, because a test or task must not get another feature. Your old priorities and criteria are in the backup.
 
 ## See what is left
 
@@ -86,7 +87,7 @@ npx beforecode check
 npx beforecode score
 ```
 
-`next` shows one thing to do. `doctor` lists everything, `check` the documents, and `score` the areas. All of them use the same score:
+`next` shows one thing to do. `doctor` lists everything and starts with the same thing, `check` lists the documents, and `score` the areas. All of them use the same score:
 
 | Section | Counts as |
 |---|---|
@@ -96,6 +97,8 @@ npx beforecode score
 | `N/A` | Done, because you decided it |
 | Required section missing | Nothing |
 
+The headline of `doctor` counts a missing fact once, although it can leave a section empty in several documents. What waits for an open question counts only as that question.
+
 A plan is **ready** when all of this is true:
 
 - The score is at least 90%.
@@ -104,9 +107,9 @@ A plan is **ready** when all of this is true:
 - The idea, problem, users and features are decided in the context file.
 - Nothing contradicts the plan: a planned requirement whose feature left the context or is out of scope, an id such as FR-009 that does not exist, or tasks that wait for each other.
 
-`doctor` also lists **gaps**. They do not block the start: a Must requirement without acceptance criteria, a test or a task, an id that two rows share, or a feature without a row. The words must match, so use the same words in the context and in the requirements table.
+`doctor` also lists **gaps**. They do not block the start: a Must requirement without acceptance criteria, a test or a task, a plan without any task, a feature or requirement that is not decided yet, an id that two rows share, or a feature without a row. The words must match, so use the same words in the context and in the requirements table.
 
-"To be decided", "not sure", "pata nahi" and "TBD, ask Ravi" count as not decided. "None" is an answer.
+"To be decided", "not sure", "we don't know yet", "will decide later", "pata nahi" and "TBD, ask Ravi" count as not decided, also at the end of a line, as in "Chat, not sure". "None" is an answer.
 
 You can delete a template section you do not need, unless it is a required one. Write `N/A` there instead. To drop a whole required document, make `N/A` and the reason its only text.
 
@@ -122,7 +125,9 @@ This shows which tests and tasks name each requirement. A link is an id that you
 - Tasks: the Requirement column in the build plan or the implementation plan. "Depends on" holds the ids of other tasks.
 - Write `FR-001, FR-002` or `FR-001 to FR-003`. Your own ids work too, such as `F1`. A bare `1` or `Login` does not, and `trace` shows `?` for it.
 
-A link says that a row names the requirement. It does not say that the test passed.
+- Write `N/A` for a task that belongs to no requirement, such as the project setup.
+
+`none` means that no row names the requirement, and `?` that an older table has no Requirement column. A link does not say that the test passed.
 
 ## Build one task at a time
 
@@ -133,7 +138,9 @@ npx beforecode done BP-001
 
 `next` goes through the plan in this order: files that need `sync`, contradictions, the context, open questions, missing documents, empty sections. When the plan is ready, it shows the first task that can start, with its requirements, acceptance criteria, tests and project commands. To see a task before the plan is ready, use `npx beforecode next --task`.
 
-`done` writes "Done" into the Status cell and changes nothing else. It takes several ids, and one wrong id stops all of them. Put quotes around an id with a space: `npx beforecode done "Task 1"`. "Done" means that someone marked it, not that the code works.
+Several tasks can work on one requirement. Its tests have to pass with the last of them. Before that, `next` lists them as "Tests that need another open task too". A task whose requirement is not decided yet waits.
+
+`done` writes "Done" into the Status cell and changes nothing else. If a note stood there, the output shows it. It takes several ids, and one wrong id stops all of them. Put quotes around an id with a space: `npx beforecode done "Task 1"`. "Done" means that someone marked it, not that the code works.
 
 How `next` reads the Status column:
 
@@ -142,10 +149,10 @@ How `next` reads the Status column:
 | Done, Completed, Merged, Shipped, a tick, also with a date, a version or `#12` | Done |
 | Done with any other word, such as "Done (tests failing)" or "Done 50%" | Not done, and `next` says why |
 | Blocked, On hold, Paused, Waiting | Not started now |
-| Cancelled, Dropped, Skipped, Won't, Later | Not needed |
-| Anything else | To do |
+| Cancelled, Dropped, Skipped, Won't, Later, Phase 2, v2 | Not needed |
+| Anything else, such as "Backlog" or "In review" | To do |
 
-When every task is marked done, `next` lists what a person still has to check.
+When every task is marked done, `next` lists what a person still has to check, and the tasks that were left out.
 
 ## Use it in CI
 
@@ -175,7 +182,7 @@ Add `--json` to any command. Every result has `ok`. A failed command has `error`
 |---|---|
 | `check`, `score`, `doctor` | `score`, `ready`, `documents`, `problems`, `gaps`, `outdated`, `syncProblem` |
 | `check --strict` | also `strict`, with `passed` and `reasons` |
-| `next` | `kind`, `message`, `how`, `file`, `progress`, `ready` |
+| `next` | `kind`, `message`, `how`, `file`, `progress`, `ready`, and for a task also `task`, `requirements`, `tests`, `laterTests`, `shared` |
 | `trace` | `requirements`, `tests`, `tasks`, `unknownRefs` |
 | `start`, `init`, `add`, `sync`, `handoff`, `done` | `changes`, `added`, `skipped`, `backup` |
 | `start --from` | also `reading`, with `understood`, `notUsed` and `missing` |
@@ -191,6 +198,22 @@ Each problem and gap has `kind`, `message`, `file` and `fix`. The `kind` of `nex
 | `verify` | Every task is marked done, so check the project |
 
 Set `BEFORECODE_DEBUG=1` to see the details of an error.
+
+## Use it as a library
+
+An editor plugin or your own tool can use the same engine. It has types for TypeScript and needs no other package.
+
+```js
+import { Project } from "beforecode";
+
+const project = await Project.open({ cwd: process.cwd() });
+console.log(project.audit().score);
+
+const step = await project.next();
+console.log(step.message, step.how);
+```
+
+`audit()` gives what `check` and `doctor` show, and `next()` gives the same step as `beforecode next`. `start()`, `sync()`, `done()` and `handoff()` write files, and `{ dryRun: true }` only shows what they would write. Until version 1.0, a new minor version can change this interface.
 
 ## Hand over to an AI agent
 
@@ -253,7 +276,9 @@ Plans made with 0.1, 0.2 and 0.3 keep working without edits. After the update:
 2. Run `npx beforecode sync`. It brings `AGENTS.md` up to date.
 3. Run `npx beforecode doctor`.
 
-Plans from 0.1 have no context file, and `sync` needs one. `npx beforecode start` adds it and keeps your documents.
+Plans from 0.1 have no context file, and `sync` needs one. `npx beforecode start` adds it and keeps your documents and your project type.
+
+`npx beforecode handoff` replaces the `AGENTS.md` and `ai-handoff.md` of 0.1 and 0.2 when nobody has edited them. If you have edited them, use `--force` to replace them, because `--merge` would leave the old text above the new plan. Both save the old version first.
 
 Documents from 0.1 and 0.2 have no markers. `sync` cannot update them, and it lists them so you can check them by hand.
 
