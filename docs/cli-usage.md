@@ -158,7 +158,7 @@ When every task is marked done, `next` lists what a person still has to check, a
 ## Use it in CI
 
 ```yaml
-- run: npx beforecode@0.4.0 check --strict
+- run: npx beforecode@0.4.1 check --strict
 ```
 
 `--strict` fails when the plan is not ready, a file is out of date or a gap is left, and prints the reasons. The [CRM example](../examples/saas-crm-pro/README.md) passes it. It checks that sections are filled and ids are linked, not that the plan makes sense.
@@ -166,7 +166,7 @@ When every task is marked done, `next` lists what a person still has to check, a
 For a plan that is still growing, use only the score:
 
 ```yaml
-- run: npx beforecode@0.4.0 check --min-score 80
+- run: npx beforecode@0.4.1 check --min-score 80
 ```
 
 | Exit code | Meaning |

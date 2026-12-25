@@ -5,12 +5,12 @@
 <br />
 
 [![npm version](https://img.shields.io/npm/v/beforecode?color=cb3837&label=npm)](https://www.npmjs.com/package/beforecode)
-[![npm downloads](https://img.shields.io/npm/dm/beforecode?color=2563eb&label=downloads)](https://www.npmjs.com/package/beforecode)
+[![Total npm downloads](https://img.shields.io/npm/dt/beforecode?color=2563eb&label=total%20downloads)](https://www.npmjs.com/package/beforecode)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933)](package.json)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-111827)](LICENSE)
 [![CLI test](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml/badge.svg)](https://github.com/BAKUGOS1/beforecode/actions/workflows/cli-test.yml)
-[![GitHub stars](https://img.shields.io/github/stars/BAKUGOS1/beforecode?style=social)](https://github.com/BAKUGOS1/beforecode/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/BAKUGOS1/beforecode?style=social)](https://github.com/BAKUGOS1/beforecode)
 
 </div>
 
@@ -176,7 +176,7 @@ FR-002 Invite people and give each one a role     Must      TC-004, TC-005      
 To stop a build in CI while the plan is not finished:
 
 ```bash
-npx beforecode@0.4.0 check --strict
+npx beforecode@0.4.1 check --strict
 ```
 
 BeforeCode checks its own planning documents, not other documentation in your project. It cannot judge whether the plan is good.
