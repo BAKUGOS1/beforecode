@@ -10,7 +10,7 @@ const UNSURE = [
   "(?:(?:i['’]?m|i am|we['’]?re|we are) (?:still )?)?(?:not sure|unsure)(?: yet)?",
   `(?:still )?undecided|(?:${NOT_DECIDED})(?: yet)?|(?:(?:(?:i|we) )?will |(?:i|we)['’]ll )?decide (?:it |this |that )?later`,
   "(?:(?:mujhe|hume|humein|humko) )?(?:abhi )?(?:(?:pata|decide|tay|socha) nahin?|nahin? (?:pata|socha))(?: hai| hua| kiya)?",
-  "baad (?:me|mein) (?:dekhenge|sochenge|batayenge|decide karenge)",
+  "(?:hum )?baad (?:me|mein) (?:dekhenge|sochenge|batayenge|decide karenge)",
   "(?:मुझे |हमें )?(?:अभी )?(?:(?:पता|तय|सोचा) नहीं|नहीं (?:पता|सोचा))(?: है| हुआ| किया)?"
 ].join("|");
 
@@ -36,7 +36,7 @@ const OPENERS = [
 ];
 
 /** "Postgres or Mongo, to be decided", "Chat (not sure)" and "PDF bill?? pata nahi" */
-const ENDS_OPEN = new RegExp(`(?:[,;(–—?]|\\s-)\\s*(?:TBD|TBC|to be ${DECIDED}|${UNSURE})\\)?[.!\\s]*$`, "iu");
+const ENDS_OPEN = new RegExp(`(?:[,:;(–—?]|\\s-)\\s*(?:TBD|TBC|to be ${DECIDED}|${UNSURE})\\)?[.!\\s]*$`, "iu");
 
 /** True when a value starts by saying that it is still open. */
 function startsOpen(value: string): boolean {
@@ -49,7 +49,7 @@ export function plainLine(line: string): string {
     .replace(/^[\s>]*/, "")
     .replace(/^[*+](?=\s)/, "-")
     .replace(/^(-|\d+[.)])\s+\[[ xX]\](?=\s)/, "$1")
-    .replace(/[*~]+|(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "");
+    .replace(/[*~]+|(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu, "");
 }
 
 /** Cuts a line into its values: the cells of a table row, or the text after "- Label:". */

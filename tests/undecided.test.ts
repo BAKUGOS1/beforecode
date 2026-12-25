@@ -10,7 +10,7 @@ const DOUBTS = ["We don't know yet", "I do not know", "abhi socha nahi", "mujhe 
 
 test("'we do not know' is no decision in any wording, and a sentence with these words is one", () => {
   for (const text of DOUBTS) assert.deepEqual([isUnknown(text), isDecided(text), hasPlaceholder(`- Users: ${text}`)], [true, false, true], text);
-  for (const text of ["PDF bill ?? pata nahi", "Chat, not sure", "reports - not decided", "Export (not sure)", "Postgres or Mongo? not decided yet.", "ask Ravi", "We haven't decided which database"]) assert.equal(isDecided(text), false, text);
+  for (const text of ["PDF bill ?? pata nahi", "Chat, not sure", "reports - not decided", "Export (not sure)", "Payment: pata nahi", "Postgres or Mongo? not decided yet.", "ask Ravi", "We haven't decided which database"]) assert.equal(isDecided(text), false, text);
   for (const text of ["We don't know who has paid", "I am not sure which slot is free", "Ask AI", "Ask the doctor", "ask questions", "Decide later button", "Orders: paid, pending", "Not sure? Ask the app. We will decide together", "Re-undecided"]) assert.equal(isDecided(text), true, text);
 });
 

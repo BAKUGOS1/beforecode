@@ -291,6 +291,7 @@ test("hostile text is still read quickly", () => {
   parseList("1,22,".repeat(20_000));
   features(`- ${" ".repeat(20_000)}x`);
   isDecided(`a${"? ".repeat(20_000)}b`);
+  isDecided(`a${"_".repeat(50_000)}b`);
   parseList(`a${", not sure".repeat(5_000)}`);
   parseIdeaDocument(`${"Users: ".repeat(20_000)}\n${"- a\n\n".repeat(20_000)}`);
   parseIdeaDocument(`# K\n\n## Features\n\n${`### ${"later not in v1 ".repeat(2_000)}x\n`.repeat(20)}`);

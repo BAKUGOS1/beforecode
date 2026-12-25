@@ -30,7 +30,9 @@ export const doctor: Command = {
     const problems = audit.problems.filter((problem) => problem.kind !== "empty-section");
     const gaps = audit.gaps.filter((gap) => gap.kind !== "outdated");
     const isConflict = (file: string) => problems.some((problem) => problem.kind === "removed-feature" && problem.file === file);
-    const review = notes.filter((note) => !isConflict(note.file));
+    // The only note about the context names what is not decided yet, and that is a gap too.
+    const isGap = (file: string) => gaps.some((gap) => gap.kind === "undecided" && gap.file === file);
+    const review = notes.filter((note) => !isConflict(note.file) && !isGap(note.file));
 
     const text = [`${audit.label}: ${audit.score}% ready`, verdict(project, audit)];
     if (project.files.size && project.savedType === null && !input.values.type) text.push(`No project type is set, so this is measured as "${audit.type}". Use --type to choose another one.`);
