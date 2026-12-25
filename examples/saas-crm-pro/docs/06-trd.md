@@ -43,7 +43,7 @@ The database is the last line of defence, see [the decision record](decision-rec
 - Deals: conversion, stages, expected close date.
 - Dashboard: totals, overdue follow-ups, stuck deals.
 - Settings: sources, tags, stages and people.
-- Audit log: sensitive changes, for owners and admins.
+- Audit log: sensitive changes, kept for 12 months. It has no page and no path in v1. The tech lead reads it in the database.
 
 Business rules live in `lib/<component>/`, never in a page or a button.
 
@@ -71,7 +71,7 @@ While the mail server is down, only invitations and password resets wait. The re
 ## Reliability and Security
 
 - Login: at least 12 characters, no forced change, and a reset by mail. Nobody can sign in as somebody else, support staff included.
-- Access control: `organization_id` and the role come from the profile of the signed-in person, never from the request. Every business table refuses everything that no policy allows.
+- Access control: `organization_id` and the role come from the profile of the signed-in person, never from the request. Every business table refuses everything that no policy allows. The view `leads_masked` is not protected by a policy, so it has its own filter, see [the database schema](08-database-schema.md).
 - Secrets: the Supabase service key stays on the server and is used only to send invitations. The browser never gets it.
 - Logging: the server log has the request id, the route, the person id and the error code. It never has names, phone numbers or notes.
 - Error handling: the person sees a short message, and the details are only in the server log. A failed save never clears the form.

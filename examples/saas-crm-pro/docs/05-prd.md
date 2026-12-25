@@ -50,11 +50,11 @@ Leads live in spreadsheets, phone calls, chat messages, emails and personal remi
 | ID | Requirement | Priority | Acceptance Criteria |
 |---|---|---|---|
 | FR-001 | Sign in and see only the data of your own organization | Must | A person who signs up creates an organization and becomes its owner. No page, link or search shows a record of another organization |
-| FR-002 | Invite people and give each one a role | Must | An owner or admin invites by email with a role, and the person signs in with that link. Deactivating somebody asks for a new owner for their leads and deals |
+| FR-002 | Invite people and give each one a role | Must | An owner or admin invites with a name, an email and a role, and the person signs in with that link. Deactivating somebody asks for a new owner for their leads and deals |
 | FR-003 | Roles limit what each person can see and change | Must | Every row of the permission matrix is true, also when the API is called directly. A sales rep gets "not found" for a lead of somebody else |
 | FR-004 | Create and edit leads | Must | A name and a phone number are enough. A wrong field shows its message beside it, and the typed text stays when saving fails |
 | FR-005 | Stop a second lead with the same phone number | Must | The number is refused in any spelling, such as with spaces or without the country code. The message links to the existing lead when the person may see it |
-| FR-006 | Give a lead to another owner | Must | A new lead belongs to its creator. Only a manager, admin or business owner gives it to somebody else, and the timeline shows the old and the new owner |
+| FR-006 | Give a lead to another owner | Must | A new lead belongs to its creator. Only a manager, admin or business owner gives it to somebody else, and the timeline shows the old and the new owner. A deal moves with its lead |
 | FR-007 | Search, filter and sort the lead list | Must | Search finds name, phone and email. Filters: owner, status, source, tag, overdue, archived. Sorting: created, value, next follow-up. Pages of 25, 50 or 100 |
 | FR-008 | Lead page with contact details and a timeline | Must | The page shows contact, status, source, tags, value, owner, next follow-up, the linked deal, and the timeline with the newest entry first |
 | FR-009 | Add notes and calls to a lead | Must | The entry appears with its author and time without a reload. It cannot be changed later, so a correction is a new entry |
@@ -78,11 +78,12 @@ Leads live in spreadsheets, phone calls, chat messages, emails and personal remi
 |---|---|---|
 | NFR-001 | Lead list with 1,000 leads, 50 per page | Loads in under 3 seconds |
 | NFR-002 | Search and filters with 1,000 leads | Answer in under 2 seconds |
-| NFR-003 | Separate companies | Every business table has row-level security and a test that tries to cross it |
+| NFR-003 | Separate companies | Every business table has row-level security, the view `leads_masked` has its own filter, and a test tries to cross each of them |
 | NFR-004 | Checked input | Every route that writes uses a Zod schema and refuses unknown fields |
 | NFR-005 | Saving a lead on a normal connection | Under 3 seconds |
 | NFR-006 | Accessibility | Every core flow works with the keyboard only |
 | NFR-007 | Browsers | Latest Chrome, Edge and Safari, and Chrome on Android, from 375 px width |
+| NFR-008 | Audit log | Every change of owner, status, stage or role, and every archive and restore, is kept for 12 months with the person, the time, the old and the new value |
 
 ## Edge Cases
 
@@ -109,7 +110,7 @@ The time of the first one runs from opening the lead form to saving the follow-u
 | Lead: new | It is created | The person who works on it, a manager, admin or business owner | contacted, qualified, lost |
 | Lead: contacted | Somebody reached the person | The same | qualified, lost |
 | Lead: qualified | There is a real need and a budget | The same | converted, lost |
-| Lead: converted | It became a deal, never by hand | Nobody | None, the deal goes on |
+| Lead: converted | It became a deal, never by hand | Nobody. Only its owner can still change | None, the deal goes on |
 | Lead: lost | A reason is chosen: no interest, no budget, wrong number, duplicate, other | The same | contacted, when the person comes back |
 | Deal: open | The lead is converted | The person who works on it, a manager, admin or business owner | Any stage, won, lost |
 | Deal: won or lost | The deal gets that stage | The same | Back to an open stage, and the timeline shows it |

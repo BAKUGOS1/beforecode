@@ -23,8 +23,8 @@ P0 stops the release. P1 can wait when the product owner agrees in writing.
 
 | ID | Requirement | Scenario | Expected Result | Priority |
 |---|---|---|---|---|
-| TC-001 | FR-001 | Sign up, create an organization, sign out and in again | The person is its owner, and the default lists are there | P0 |
-| TC-002 | FR-001, FR-003, NFR-003 | As a person of company A, read and write every business table of company B, straight against the database | No row comes back, and every write is refused | P0 |
+| TC-001 | FR-001 | Sign up, enter the company details, sign out and in again | The person is the owner of the new organization, its country and currency are saved, and the default lists are there | P0 |
+| TC-002 | FR-001, FR-003, NFR-003 | Straight against the database, as each role of company A and as a deactivated person: read and write every business table and the view `leads_masked`. Try the rows of company B, and those of company A that the role may not see | No row comes back, and every write is refused. The view refuses every write | P0 |
 | TC-003 | FR-003 | Try every row of the permission matrix with each role through the API | Only what the matrix allows works | P0 |
 | TC-004 | FR-002 | An admin invites a sales rep, and then tries to invite an owner | The sales rep signs in with the link. The second invitation is refused | P0 |
 | TC-005 | FR-002, FR-006 | Deactivate a sales rep with five leads and pick a new owner | The next request of the sales rep fails, and all five leads have the new owner | P0 |
@@ -47,6 +47,10 @@ P0 stops the release. P1 can wait when the product owner agrees in writing.
 | TC-022 | FR-014 | Open the dashboard as a manager and as a sales rep with the seed data | The deals per stage, overdue follow-ups, stuck deals and closing deals match the seed data. The sales rep sees own numbers only | P0 |
 | TC-023 | FR-015 | Hide a source that ten leads use | It is gone from the form, and the ten leads still show it | P1 |
 | TC-024 | FR-004, FR-005 | Import the test file with 20 rows: 3 duplicates and 2 mistakes | 15 leads, 3 notes, a list with 2 rows, and an undo that removes all of it | P0 |
+| TC-025 | NFR-008 | Change the owner and the status of a lead, the stage of a deal and the role of a person. Archive and restore a lead. Then run the clean-up with one more entry that is 13 months old | The audit log has one entry for each of the six changes, with the person, the time, the old and the new value. It has no phone number, email or note. Only the old entry is gone | P0 |
+| TC-026 | FR-006 | A manager gives a lead that has a deal to another sales rep | The deal has the new owner too. That person opens both, with the phone number and the timeline. The sales rep who had them gets `NOT_FOUND` | P0 |
+
+TC-003 grows with the product. Each phase runs it for the rows of the matrix that exist by then, and phase 4 runs all of them.
 
 ## Manual Checks
 

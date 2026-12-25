@@ -4,8 +4,8 @@ A small CRM for service businesses, planned from an idea of one page to a plan t
 
 ## What to look at
 
-1. [idea.md](idea.md): what a person wrote at the start.
-2. [Project context](docs/00-project-context.md) and [open questions](docs/01-open-questions.md): the source of truth. The seven questions about this product, such as "What counts as a duplicate?", were added by hand.
+1. [idea.md](idea.md): the page that the tool got at the start.
+2. [Project context](docs/00-project-context.md) and [open questions](docs/01-open-questions.md): the source of truth. Eight questions, such as "What counts as a duplicate?", were added for this product. No template asks them.
 3. [AGENTS.md](AGENTS.md): what a coding agent reads first. `beforecode handoff` wrote it.
 
 Then follow one rule through the plan. "Stop a second lead with the same phone number" is a line in the idea and becomes:
@@ -27,7 +27,7 @@ npx beforecode add ux-flows
 npx beforecode add decision-record "Let the database decide who sees a record"
 ```
 
-These commands made the documents, already with the goals, users, features and limits from the idea. Then a person answered the open questions and filled in the rest by hand, with `npx beforecode sync` after each change of the context or the answers. At the end:
+These commands made the documents, already with the goals, users, features and limits from the idea. The tool never invents an answer, so most sections were still TBD. A coding agent answered the open questions and filled in the rest, based on an older hand-written plan for the same product. After a change of the context or the answers, `npx beforecode sync` updated the other documents. At the end:
 
 ```bash
 npx beforecode check --strict

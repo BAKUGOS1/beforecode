@@ -1,6 +1,6 @@
 # AGENTS.md
 
-<!-- beforecode:handoff 7eb41967 -->
+<!-- beforecode:handoff b657b458 -->
 ## Project plan
 
 **Project:** SaaS CRM Pro (CRM or operations system)
@@ -31,11 +31,11 @@ Leads live in spreadsheets, phone calls, chat messages, emails and personal remi
 ### Build in v1
 
 - FR-001 (Must): Sign in and see only the data of your own organization. Done when: A person who signs up creates an organization and becomes its owner. No page, link or search shows a record of another organization
-- FR-002 (Must): Invite people and give each one a role. Done when: An owner or admin invites by email with a role, and the person signs in with that link. Deactivating somebody asks for a new owner for their leads and deals
+- FR-002 (Must): Invite people and give each one a role. Done when: An owner or admin invites with a name, an email and a role, and the person signs in with that link. Deactivating somebody asks for a new owner for their leads and deals
 - FR-003 (Must): Roles limit what each person can see and change. Done when: Every row of the permission matrix is true, also when the API is called directly. A sales rep gets "not found" for a lead of somebody else
 - FR-004 (Must): Create and edit leads. Done when: A name and a phone number are enough. A wrong field shows its message beside it, and the typed text stays when saving fails
 - FR-005 (Must): Stop a second lead with the same phone number. Done when: The number is refused in any spelling, such as with spaces or without the country code. The message links to the existing lead when the person may see it
-- FR-006 (Must): Give a lead to another owner. Done when: A new lead belongs to its creator. Only a manager, admin or business owner gives it to somebody else, and the timeline shows the old and the new owner
+- FR-006 (Must): Give a lead to another owner. Done when: A new lead belongs to its creator. Only a manager, admin or business owner gives it to somebody else, and the timeline shows the old and the new owner. A deal moves with its lead
 - FR-007 (Must): Search, filter and sort the lead list. Done when: Search finds name, phone and email. Filters: owner, status, source, tag, overdue, archived. Sorting: created, value, next follow-up. Pages of 25, 50 or 100
 - FR-008 (Must): Lead page with contact details and a timeline. Done when: The page shows contact, status, source, tags, value, owner, next follow-up, the linked deal, and the timeline with the newest entry first
 - FR-009 (Must): Add notes and calls to a lead. Done when: The entry appears with its author and time without a reload. It cannot be changed later, so a correction is a new entry
@@ -83,6 +83,7 @@ A coding agent builds one task of the implementation plan at a time, and a perso
 - Can a company change the lead statuses? **No. New, contacted, qualified, converted and lost are fixed in v1. Only pipeline stages can be changed.**
 - What counts as a duplicate? **The same phone number inside one organization, archived leads included. A lead has one phone number in v1.**
 - Can one lead become more than one deal? **No, one deal per lead in v1.**
+- Can a deal have another owner than its lead? **No. Both always change hands together, so whoever works on a deal can also call the customer.**
 - What is the first successful action a new user should complete? **Add the first lead with a name and a phone number, and plan its follow-up.**
 - Which screens or flows are critical for the first version? **Lead list, lead page, follow-ups, pipeline, dashboard and settings.**
 - Does a lead open in a drawer or on a page? **On a page with its own address. Only the form for a new lead is a drawer.**
@@ -92,7 +93,7 @@ A coding agent builds one task of the implementation plan at a time, and a perso
   - Stored: organizations, people with their role, leads, their timeline, deals, and the lists of sources, tags and stages
   - Protected: names, phone numbers, email addresses and notes of leads
   - Exported: nothing in v1. Later only owners and admins may export, and every export is recorded
-  - Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months
+  - Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months. In v1 only the tech lead reads these entries, in the database
 
 - Which integrations or third-party services are required? **Only a mail server, for the invitations and password resets that Supabase sends. It gets no lead data except the address of the invited person.**
 - Do managers see all leads or only their team? **All leads of the organization. There are no teams in v1.**

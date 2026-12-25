@@ -21,10 +21,10 @@ Give small service businesses one shared place for leads and deals, so that no i
 - BR-002: A lead needs a name and one phone number. Email is optional.
 - BR-003: A phone number exists once per organization, archived leads included. A shared email address is allowed, because colleagues often use one.
 - BR-004: A lead has exactly one owner, who is active and not a viewer. A new lead belongs to the person who creates it, unless a manager, admin or business owner picks another person.
-- BR-005: Only a manager, admin or business owner gives a lead or a deal to another person.
+- BR-005: Only a manager, admin or business owner gives a lead to another person. Its deal always moves with it, so both have the same owner.
 - BR-006: Only a qualified lead becomes a deal, and only once. Source, owner and value are copied. The lead and its timeline stay.
-- BR-007: The product deletes nothing. A lead is archived and can be restored.
-- BR-008: A change of owner, status, stage or role is recorded, and so is every archive and restore.
+- BR-007: Nobody can delete a lead, a deal or a timeline entry in the product. A lead is archived and can be restored.
+- BR-008: A change of owner, status, stage or role is recorded, and so is every archive and restore. The timeline shows it for leads and deals. The audit log keeps all of it for 12 months, and only the tech lead reads it.
 - BR-009: A viewer never changes anything.
 - BR-010: An organization works in one currency, so that totals can be added up.
 

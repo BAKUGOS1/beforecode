@@ -12,25 +12,25 @@ Supabase Auth keeps the session in a cookie. Every handler reads the person from
 
 | Method | Path | Purpose | Who may call it |
 |---|---|---|---|
-| POST | `/api/organizations` | Create an organization with its default lists | Signed in, without an organization |
+| POST | `/api/organizations` | Create an organization with its default lists. The caller becomes its owner | Signed in, without an organization |
 | GET | `/api/leads` | List, search and filter leads | Everybody, see the permission matrix |
 | POST | `/api/leads` | Create a lead | All but viewers |
 | GET | `/api/leads/:id` | One lead with its timeline and deal | All but viewers |
-| PATCH | `/api/leads/:id` | Change fields, status or owner | All but viewers. The field `ownerId` only owner, admin, manager |
-| POST | `/api/leads/:id/archive` | Archive, with a reason | All but viewers |
+| PATCH | `/api/leads/:id` | Change fields, status or owner. A deal gets the new owner too | All but viewers. The field `ownerId` only owner, admin, manager |
+| POST | `/api/leads/:id/archive` | Archive | All but viewers |
 | POST | `/api/leads/:id/restore` | Bring it back | Owner, admin, manager |
 | POST | `/api/leads/:id/convert` | Make a deal from a qualified lead | All but viewers |
 | POST | `/api/leads/:id/activities` | Add a note, a call or a follow-up | All but viewers |
 | GET | `/api/follow-ups` | Overdue, today, later or done | All but viewers |
 | POST | `/api/follow-ups/:id/complete` | Mark as done | All but viewers |
 | GET | `/api/deals` | The pipeline by stage | Everybody |
-| PATCH | `/api/deals/:id` | Change stage, value, close date or owner | All but viewers. The field `ownerId` only owner, admin, manager |
+| PATCH | `/api/deals/:id` | Change stage, value or close date | All but viewers |
 | GET | `/api/dashboard` | Totals and lists of the dashboard | Everybody, a sales rep gets own numbers |
-| GET | `/api/lists` | Sources, tags and stages for forms | Everybody |
+| GET | `/api/lists` | Sources, tags, stages and the currency for forms | Everybody |
 | POST, PATCH | `/api/sources`, `/api/tags`, `/api/stages` | Add, rename, sort, hide | Owner, admin |
 | GET | `/api/people` | Names and roles | Everybody |
-| POST | `/api/people/invite` | Send an invitation | Owner, admin |
-| PATCH | `/api/people/:id` | Change the role, or deactivate with `newOwnerId` | Owner, admin |
+| POST | `/api/people/invite` | Create the profile and send an invitation | Owner, admin |
+| PATCH | `/api/people/:id` | Correct the name, change the role, or deactivate | Owner, admin |
 
 A sales rep can use these paths only for own leads and deals. For all others the answer is `NOT_FOUND`.
 
@@ -79,6 +79,15 @@ The same number again, answer `409`:
 ```
 
 `leadId` is there only when the person may see that lead.
+
+Fields of the requests that are not a plain copy of the table:
+
+| Request | Fields |
+|---|---|
+| `POST /api/organizations` | `name`, `country`, `currency` and `fullName` of the caller. All are required |
+| `POST /api/people/invite` | `fullName`, `email` and `role`. All are required |
+| `PATCH /api/people/:id` | `fullName`, `role`, or `isActive: false` together with `newOwnerId` |
+| `POST /api/leads/:id/convert` | `value`, `stageId` of an open stage, and `expectedCloseDate`, which is optional |
 
 ## Errors
 

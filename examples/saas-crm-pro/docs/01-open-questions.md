@@ -22,6 +22,8 @@ Answer these before serious implementation starts, so nobody has to invent the a
   - Answer: The same phone number inside one organization, archived leads included. A lead has one phone number in v1.
 - [x] Can one lead become more than one deal?
   - Answer: No, one deal per lead in v1.
+- [x] Can a deal have another owner than its lead?
+  - Answer: No. Both always change hands together, so whoever works on a deal can also call the customer.
 
 ## Users and UX
 
@@ -45,7 +47,7 @@ Answer these before serious implementation starts, so nobody has to invent the a
     - Stored: organizations, people with their role, leads, their timeline, deals, and the lists of sources, tags and stages
     - Protected: names, phone numbers, email addresses and notes of leads
     - Exported: nothing in v1. Later only owners and admins may export, and every export is recorded
-    - Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months
+    - Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months. In v1 only the tech lead reads these entries, in the database
 - [x] Which integrations or third-party services are required? <!-- question:integrations -->
   - Answer: Only a mail server, for the invitations and password resets that Supabase sends. It gets no lead data except the address of the invited person.
 - [x] Do managers see all leads or only their team?

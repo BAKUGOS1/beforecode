@@ -2,7 +2,7 @@
 
 ## A finished plan
 
-[SaaS CRM Pro](saas-crm-pro/README.md) is a small CRM, planned from a one-page idea to a plan that a coding agent can build. It was made with the CLI, and `beforecode check --strict` passes in its folder. Start here.
+[SaaS CRM Pro](saas-crm-pro/README.md) is a small CRM, planned from a one-page idea to a plan that a coding agent can build. The CLI made the documents, a coding agent filled them in, and `beforecode check --strict` passes in its folder. Start here.
 
 ## Hand-written references
 

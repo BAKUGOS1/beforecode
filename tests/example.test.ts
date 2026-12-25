@@ -17,6 +17,13 @@ async function snapshot(folder: string): Promise<Record<string, string>> {
   return Object.fromEntries(await Promise.all(paths.map(async (path) => [path.slice(folder.length + 1).replaceAll("\\", "/"), await readFile(path, "utf8")] as const)));
 }
 
+/** "BP-001 to BP-003, BP-019" names four ids, and "the tests of BP-003" names one of them again. */
+function idsIn(text: string): string[] {
+  const ids = [...text.matchAll(/([A-Z]{2}-)(\d{3})(?: to \1(\d{3}))?/g)].flatMap(([, prefix, first, last = first]) =>
+    Array.from({ length: Number(last) - Number(first) + 1 }, (_, step) => prefix + String(Number(first) + step).padStart(3, "0")));
+  return [...new Set(ids)];
+}
+
 async function useCopy(work: (box: Sandbox) => Promise<void>): Promise<void> {
   await Sandbox.use(async (box) => {
     await cp(EXAMPLE, box.cwd, { recursive: true });
@@ -46,11 +53,21 @@ test("every requirement of the finished example has criteria, a test and a task"
     assert.deepEqual(requirements.filter((item: any) => !item.criteria || !item.tests.length || !item.tasks.length), []);
   }));
 
+test("every test and task of the finished example has a phase, and no task waits for a later one", () =>
+  useCopy(async (box) => {
+    const { tests, tasks } = await box.json("trace");
+    const plan = await box.read("docs/11-implementation-plan.md");
+    const phases = plan.split("\n").filter((line) => /^\| \d\. /.test(line)).map(idsIn);
+    const phaseOf = (id: string) => phases.findIndex((ids) => ids.includes(id));
+    assert.deepEqual(phases.flat().sort(), [...tasks.map((task: any) => task.id), ...tests.map((item: any) => item.id)].sort());
+    for (const { id, dependsOn } of tasks) for (const need of dependsOn) assert.ok(phaseOf(need) <= phaseOf(id), `${id} waits for ${need}`);
+  }));
+
 test("the idea file of the finished example still gives the scope of its plan", () =>
   Sandbox.use(async (box) => {
     await cp(join(EXAMPLE, "idea.md"), join(box.cwd, "idea.md"));
     const { context } = await box.json("start", "--from", "idea.md");
     const plan = parseContextDocument(await readFile(join(EXAMPLE, "docs", "00-project-context.md"), "utf8"));
-    // The deadline, the AI mode and the commands were added later, by hand.
+    // The deadline, the AI mode and the commands are not in the idea file. They were decided later.
     assert.deepEqual(context, { ...plan, deadline: "", aiMode: "", commands: [] });
   }));

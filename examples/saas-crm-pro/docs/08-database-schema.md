@@ -6,11 +6,11 @@ Supabase Postgres. Every business table has an `organization_id`, and row-level 
 
 ## Entities
 
-<!-- beforecode:answer-data 85225c2d -->
+<!-- beforecode:answer-data d9ac2cdf -->
 - Stored: organizations, people with their role, leads, their timeline, deals, and the lists of sources, tags and stages
 - Protected: names, phone numbers, email addresses and notes of leads
 - Exported: nothing in v1. Later only owners and admins may export, and every export is recorded
-- Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months
+- Audited: changes of owner, status, stage and role, archive and restore, kept for 12 months. In v1 only the tech lead reads these entries, in the database
 <!-- /beforecode:answer-data -->
 
 | Table | Purpose |
@@ -22,7 +22,7 @@ Supabase Postgres. Every business table has an `organization_id`, and row-level 
 | `deals` | Sales chances that came from a lead |
 | `lead_sources`, `pipeline_stages`, `tags` | Lists that an admin can change |
 | `lead_tags` | Which lead has which tag |
-| `audit_log` | Sensitive changes, for owners and admins |
+| `audit_log` | Sensitive changes, kept for 12 months |
 
 ## Table Definitions
 
@@ -33,15 +33,17 @@ Supabase Postgres. Every business table has an `organization_id`, and row-level 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `name` | text | yes | |
-| `country` | text | yes | Completes a phone number without a country code |
-| `currency` | text | yes | Cannot change after the first deal |
+| `country` | text | yes | Two letters, such as US. Completes a phone number without a country code |
+| `currency` | text | yes | Three letters, such as USD |
+
+The first owner enters all three at sign-up, and v1 has no setting to change them. While there is no deal yet, the tech lead can correct a mistake in the database.
 
 ### profiles
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `id` | uuid | yes | The same as the id in Supabase Auth |
-| `full_name` | text | yes | |
+| `full_name` | text | yes | Entered at sign-up, or by the person who sends the invitation |
 | `role` | text | yes | owner, admin, manager, sales_rep, viewer |
 | `is_active` | boolean | yes | `false` ends the access with the next request |
 
@@ -79,7 +81,7 @@ Supabase Postgres. Every business table has an `organization_id`, and row-level 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `lead_id` | uuid | yes | Unique, so a lead has one deal |
-| `owner_id` | uuid | yes | Copied from the lead |
+| `owner_id` | uuid | yes | Always the owner of the lead. A trigger changes both together |
 | `source_id` | uuid | yes | Copied from the lead |
 | `stage_id` | uuid | yes | Points to `pipeline_stages` |
 | `value` | numeric(12,2) | yes | Copied from the lead, and asked for when the lead has none |
@@ -124,6 +126,8 @@ leads      many ↔ many  tags, through lead_tags
 - Pipeline: `deals(organization_id, stage_id)`.
 - Every organization keeps at least one open stage, exactly one won stage and exactly one lost stage.
 - A viewer has no policy on `leads` and reads the view `leads_masked`, which shows the last four digits of a phone number and no email address.
+- `leads_masked` runs with the rights of its creator, because a viewer could not read anything through it otherwise. So the policies of `leads` do not protect it, and it must filter by itself: rows come back only for an active viewer, and only from the organization of that viewer. It is a `security_barrier` view, and people get the right to select from it, nothing else.
+- Nobody has a policy on `audit_log`. Triggers write it with the rights of their creator, and a daily job in the database deletes entries that are older than 12 months.
 
 ## Data Import and Migration
 
