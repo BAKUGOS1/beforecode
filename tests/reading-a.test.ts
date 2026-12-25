@@ -322,7 +322,7 @@ describe("start --from", { concurrency: 4 }, () => {
 
   test("'pata nahi' in the interview stays open", () =>
     Sandbox.use(async (box) => {
-      await box.answer(["not sure", "Udhaar ledger", "pata nahi", "no idea", "dont know", "login", "", "abhi decide nahi", "", ""], "start");
+      await box.answer(["not sure", "Udhaar ledger", "pata nahi", "no idea", "", "dont know", "login", "", "abhi decide nahi", "", ""], "start");
       const saved = await box.read("docs/00-project-context.md");
       assert.doesNotMatch(saved, /not sure|pata nahi|no idea|dont know|decide nahi/);
       assert.match(saved, /## Project Name\n\nUntitled Project/);

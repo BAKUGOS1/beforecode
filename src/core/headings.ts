@@ -3,7 +3,7 @@ import { headingKey } from "./markdown.js";
 
 /** What the headings and labels a person writes mean for the project context. */
 
-export type ListField = "users" | "features" | "outOfScope" | "tech";
+export type ListField = "users" | "goals" | "features" | "outOfScope" | "tech" | "commands";
 export type TextField = Exclude<keyof ProjectContext, ListField>;
 
 export interface Field {
@@ -12,6 +12,8 @@ export interface Field {
   list: boolean;
   /** Other names people use. Earlier ones win when a file has several of them. */
   aliases: string[];
+  /** Help that stands above the value in the context file. */
+  hint?: string;
 }
 
 export const FIELDS: Field[] = [
@@ -29,6 +31,7 @@ export const FIELDS: Field[] = [
     aliases: ["users", "audience", "target audience", "who is it for", "who is this for", "users and personas", "personas", "user personas", "customers", "target customers", "kiske liye", "kiske liye hai", "किसके लिए", "किसके लिए है", "उपयोगकर्ता"]
   },
   { key: "projectType", title: "Project Type", list: false, aliases: ["type"] },
+  { key: "goals", title: "Goals", list: true, aliases: ["project goals", "business goals", "objectives", "goals and objectives", "lakshya", "लक्ष्य"] },
   {
     // The names that say "first version" come first, so a wider list cannot replace them.
     key: "features", title: "MVP Features", list: true,
@@ -37,7 +40,20 @@ export const FIELDS: Field[] = [
   { key: "outOfScope", title: "Out of Scope for v1", list: true, aliases: ["out of scope", "non goals", "not included", "abhi nahi banana", "अभी नहीं बनाना"] },
   { key: "tech", title: "Tech Preferences", list: true, aliases: ["tech stack", "tech", "stack", "technology", "technologies"] },
   { key: "aiMode", title: "AI Build Mode", list: false, aliases: ["ai mode", "will an ai coding agent build this"] },
-  { key: "deadline", title: "Deadline or Launch Target", list: false, aliases: ["deadline", "timeline", "launch target", "launch date", "kab tak", "कब तक"] }
+  { key: "deadline", title: "Deadline or Launch Target", list: false, aliases: ["deadline", "timeline", "launch target", "launch date", "kab tak", "कब तक"] },
+  {
+    key: "commands", title: "Commands", list: true, aliases: ["how to run", "setup commands", "setup", "tests"],
+    hint: "How to install, run and test the project, such as npm test. AI agents run these to check their work. Optional."
+  }
+];
+
+/** The headings of an idea file that answer an open question, by the id of that question. */
+const ANSWERS: { id: string; title: string; names: string[] }[] = [
+  { id: "metric", title: "Success Metric", names: ["success metrics", "success metrics and kpis", "success criteria", "metrics", "kpis", "how we measure success"] },
+  { id: "screens", title: "Screens", names: ["screens", "pages", "user flows", "screens and flows"] },
+  { id: "data", title: "Data", names: ["data to store", "data model", "data requirements"] },
+  { id: "integrations", title: "Integrations", names: ["integrations", "third party integrations", "third party services", "external services"] },
+  { id: "limits", title: "Limits", names: ["limits", "constraints", "performance", "security", "reliability", "performance and security", "security and performance", "security and privacy", "non functional requirements"] }
 ];
 
 /** "Key Features (v1)" and "The main feature" are the same name. */
@@ -62,7 +78,7 @@ const EXACT = new Map<string, FieldMatch>();
 const LOOSE = new Map<string, FieldMatch>();
 for (const field of FIELDS) {
   // "Names" and "Types" are lists of something else, so a short value needs its exact name.
-  const allowsLoose = field.list || field.key === "problem";
+  const allowsLoose = (field.list && field.key !== "commands") || field.key === "problem";
   [field.title, ...field.aliases].forEach((name, rank) => {
     EXACT.set(headingKey(name), { field, rank });
     if (allowsLoose && !LOOSE.has(looseKey(name))) LOOSE.set(looseKey(name), { field, rank: rank + 50 });
@@ -128,9 +144,16 @@ export function findField(title: string): FieldMatch | undefined {
   return { field: FIELDS.find((field) => field.key === "outOfScope")!, rank: 99 };
 }
 
+/** The open question that a heading of an idea file answers. */
+export function findQuestion(title: string): { id: string; title: string } | undefined {
+  return ANSWERS.find(({ names }) => names.some((name) => looseKey(name) === looseKey(title)));
+}
+
 /** True when "Title: ..." starts a part of its own: a field, or a scope such as "Nice to have". */
 export function namesPart(title: string): boolean {
-  return findField(title) !== undefined || postponed(title) !== null || /^should(?: have)?$/.test(headingKey(title));
+  const key = findField(title)?.field.key;
+  // "Tests: ..." and "Setup: ..." describe the product more often than they hold a command.
+  return (key !== undefined && key !== "commands") || postponed(title) !== null || /^should(?: have)?$/.test(headingKey(title));
 }
 
 /** "Must have" inside the list of features only repeats what the list already says. */

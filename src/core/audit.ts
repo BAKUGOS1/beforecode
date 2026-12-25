@@ -83,7 +83,7 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const present = new Set(sections.map((section) => headingKey(section.title)));
   const audits: SectionAudit[] = sections.map((section) => {
     const status = isOld && samplesOnly.has(section) ? "empty" : auditSection(section, known);
-    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:/.test(line.text));
+    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:(?!answer-)/.test(line.text));
     return { title: section.title, status, fromContext };
   });
   for (const group of template.required) {

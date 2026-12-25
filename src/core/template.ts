@@ -1,36 +1,51 @@
 import { blockState, findBlocks, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
-import { UNKNOWN, formatList, formatText, type ProjectContext } from "./context.js";
+import { UNKNOWN, formatValue, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
-import { isDecided } from "./placeholder.js";
+import { isDecided, isUnknown } from "./placeholder.js";
+import { QUESTIONS, type Answers } from "./questions.js";
 import { COLUMNS, TABLE, isRewording, isSettledPriority, readTable, requirementColumns } from "./requirements.js";
 import { fingerprint, normalizeNewlines, squash } from "./text.js";
 
 const DIVIDER = `|${COLUMNS.map(() => "---").join("|")}|`;
 
-function blockValue(name: string, context: ProjectContext): string | null {
-  switch (name) {
-    case "idea": return formatText(context.idea);
-    case "problem": return formatText(context.problem);
-    case "users": return formatList(context.users);
-    case "features": return formatList(context.features);
-    case "out-of-scope": return formatList(context.outOfScope);
-    case "tech": return formatList(context.tech);
-    case "ai-mode": return formatText(context.aiMode);
-    case "deadline": return formatText(context.deadline);
-    default: return null;
-  }
+/** The field of the project context that each block shows. */
+export const BLOCK_FIELDS = new Map<string, keyof ProjectContext>([
+  ["idea", "idea"],
+  ["problem", "problem"],
+  ["users", "users"],
+  ["goals", "goals"],
+  ["features", "features"],
+  ["out-of-scope", "outOfScope"],
+  ["tech", "tech"],
+  ["ai-mode", "aiMode"],
+  ["deadline", "deadline"],
+  ["commands", "commands"]
+]);
+
+/** "answer-metric" shows the answer to the question "metric". The project context answers "answer-users". */
+const ANSWER = /^answer-(.+)$/;
+
+/** Blocks that documents made with 0.3 do not have. Nobody can tell whether a person deleted one or never had it. */
+const NEWER = /^(?:goals|commands|answer-.+)$/;
+
+/** Null means that nothing is known about this block, so it stays as it is. */
+function blockValue(name: string, context: ProjectContext, answers: Answers): string | null {
+  const answer = ANSWER.exec(name)?.[1];
+  const field = answer === undefined ? BLOCK_FIELDS.get(name) : QUESTIONS.find((question) => question.id === answer)?.field;
+  if (field) return formatValue(context[field]);
+  return answers.get(answer ?? "") ?? null;
 }
 
-export function renderTemplate(template: string, context: ProjectContext): string {
+export function renderTemplate(template: string, context: ProjectContext, answers: Answers = new Map()): string {
   const variables: Record<string, string> = {
     projectName: neutralize(context.projectName),
     projectType: context.projectType
   };
   return normalizeNewlines(template)
-    .replace(/^[ \t]*\{\{\s*block:([a-z-]+)\s*\}\}[ \t]*$|\{\{\s*([A-Za-z]+)\s*\}\}/gm, (all, block?: string, variable?: string) => {
+    .replace(/^[ \t]*\{\{\s*block:([a-z0-9-]+)\s*\}\}[ \t]*$|\{\{\s*([A-Za-z]+)\s*\}\}/gm, (all, block?: string, variable?: string) => {
       if (block === TABLE) return renderTable(context);
       if (block) {
-        const value = blockValue(block, context);
+        const value = blockValue(block, context, answers) ?? (ANSWER.test(block) ? UNKNOWN : null);
         return value === null ? all : renderBlock(block, value);
       }
       return variable && Object.hasOwn(variables, variable) ? variables[variable]! : all;
@@ -55,22 +70,22 @@ export interface SyncResult {
   conflicts: RequirementConflict[];
 }
 
-/** The managed blocks that a document from this template should have, but does not. */
+/** The managed blocks that a document from this template should have, but does not. Newer blocks are not counted. */
 export function missingBlocks(template: string, document: string): string[] {
   const found = new Set(findBlocks(document).map((block) => block.name));
   const headings = new Set(parseOutline(document).sections.map((section) => headingKey(section.title)));
   // Documents from v0.2 have a "Source Context" section and never had markers.
   const isOld = headings.has("source context");
   const missing = parseOutline(template).sections.flatMap((section) => {
-    const names = [...linesToText(section.lines).matchAll(/\{\{\s*block:([a-z-]+)\s*\}\}/g)].map((match) => match[1]!);
+    const names = [...linesToText(section.lines).matchAll(/\{\{\s*block:([a-z0-9-]+)\s*\}\}/g)].map((match) => match[1]!);
     // Deleting a whole section is a decision. Deleting only its markers cuts it off from sync.
     return !isOld && !headings.has(headingKey(section.title)) ? [] : names;
   });
-  return [...new Set(missing)].filter((name) => !found.has(name));
+  return [...new Set(missing)].filter((name) => !found.has(name) && !NEWER.test(name));
 }
 
 /** Brings the managed blocks of one document up to date and touches nothing else. */
-export function syncDocument(markdown: string, context: ProjectContext): SyncResult {
+export function syncDocument(markdown: string, context: ProjectContext, answers: Answers = new Map()): SyncResult {
   const result: SyncResult = { content: markdown, updated: [], kept: [], notes: [], conflicts: [] };
   const replacements = new Map<Block, string>();
   for (const block of findBlocks(markdown)) {
@@ -84,10 +99,11 @@ export function syncDocument(markdown: string, context: ProjectContext): SyncRes
       result.conflicts.push(...merged.conflicts);
       continue;
     }
-    const value = blockValue(block.name, context);
+    const value = blockValue(block.name, context, answers);
     if (value === null) continue;
     const state = blockState(block, value);
-    if (state === "edited") result.kept.push(block.name);
+    // While a question has no answer, the person's own text hides nothing.
+    if (state === "edited" && !(ANSWER.test(block.name) && isUnknown(value))) result.kept.push(block.name);
     if (state !== "stale") continue;
     replacements.set(block, renderBlock(block.name, value));
     result.updated.push(block.name);

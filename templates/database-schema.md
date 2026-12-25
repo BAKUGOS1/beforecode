@@ -8,6 +8,10 @@ TBD
 
 ## Entities
 
+<!-- What must be stored, protected, exported or audited comes from the open questions. Each of these needs a table below. -->
+
+{{block:answer-data}}
+
 | Table | Purpose |
 |---|---|
 | TBD | TBD |

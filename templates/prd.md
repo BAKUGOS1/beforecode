@@ -10,9 +10,9 @@
 
 ## Goals
 
-<!-- What should be true for users once v1 is live? -->
+<!-- What should be true for users once v1 is live? This comes from Goals in the project context. -->
 
-- TBD
+{{block:goals}}
 
 ## Non-goals
 
@@ -30,7 +30,9 @@
 
 ## Non-functional Requirements
 
-<!-- Speed, security, availability, languages, accessibility -->
+<!-- The limits from the open questions come first. The table makes each one a number that a test can fail: speed, security, availability, languages, accessibility. -->
+
+{{block:answer-limits}}
 
 | ID | Requirement | Target |
 |---|---|---|
@@ -44,6 +46,6 @@
 
 ## Success Metrics
 
-<!-- Which numbers prove that v1 worked? -->
+<!-- Which numbers prove that v1 worked? This comes from the open questions. Below it, name the event that is counted and where. Without that event in v1, nobody can tell later. -->
 
-- TBD
+{{block:answer-metric}}

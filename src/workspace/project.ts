@@ -14,7 +14,7 @@ import {
 import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff } from "../core/handoff.js";
 import type { Registry } from "../core/pack.js";
-import { QUESTIONS_FILE, moveAnswers, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
+import { QUESTIONS_FILE, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers } from "../core/questions.js";
 import { missingBlocks, renderTemplate, syncDocument } from "../core/template.js";
 import { isDecided } from "../core/placeholder.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -47,6 +47,11 @@ export interface ProjectOptions {
 export interface WriteOptions {
   force?: boolean | undefined;
   dryRun?: boolean | undefined;
+}
+
+export interface StartOptions extends WriteOptions {
+  /** Answers to open questions that are known already, by the id of the question. */
+  answers?: Answers | undefined;
 }
 
 export interface WriteResult {
@@ -160,7 +165,7 @@ export class Project {
   }
 
   /** Captures the context first, then writes every document the project type needs. */
-  async start(input: ProjectContext, { force, dryRun }: WriteOptions = {}): Promise<WriteResult & { context: ProjectContext; detection: Detection | null }> {
+  async start(input: ProjectContext, { force, dryRun, answers = new Map() }: StartOptions = {}): Promise<WriteResult & { context: ProjectContext; detection: Detection | null }> {
     if (this.hasContext && !force) {
       throw new BeforeCodeError(
         "CONTEXT_EXISTS",
@@ -172,12 +177,12 @@ export class Project {
     const context = mergeContext(emptyContext(), input);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
     const chosen = this.requestedType ?? context.projectType;
-    const detection = chosen ? null : detectType([context.idea, context.problem, ...context.features].join("\n"), this.registry);
+    const detection = chosen ? null : detectType([context.idea, context.problem, ...context.goals, ...context.features, ...context.commands, ...answers.values()].join("\n"), this.registry);
     context.projectType = this.registry.type(chosen || detection!.type).name;
 
     const plan = new Plan(this);
     plan.write(CONTEXT_FILE, renderContextDocument(context), force);
-    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context), force);
+    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context, { answers }), force);
     this.planDocuments(plan, context, force);
     const result = await plan.save({ projectName: context.projectName, projectType: context.projectType }, dryRun);
     return { ...result, context, detection };
@@ -212,7 +217,7 @@ export class Project {
     this.assertReadable();
     const template = this.registry.template(templateName);
     const plan = new Plan(this);
-    plan.write(findDocument(template, this.files.keys()) ?? template.file, renderTemplate(template.content, this.namedContext()), force);
+    plan.write(findDocument(template, this.files.keys()) ?? template.file, renderTemplate(template.content, this.namedContext(), plan.answers), force);
     return plan.save(null, dryRun);
   }
 
@@ -230,6 +235,7 @@ export class Project {
     if (answers.fields.length) plan.update(CONTEXT_FILE, answers.content);
     for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
+    const written = plan.answers;
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
@@ -239,7 +245,7 @@ export class Project {
         if (settled.content !== content) plan.update(name, settled.content);
         continue;
       }
-      const result = syncDocument(content, context);
+      const result = syncDocument(content, context, written);
       if (result.updated.length) {
         plan.update(name, result.content);
         report.updated.push({ file: this.path(name), blocks: result.updated });
@@ -353,10 +359,11 @@ export class Project {
   private planDocuments(plan: Plan, context: ProjectContext, force: boolean | undefined): void {
     // 00 and 01 are the context and the questions, and 02 stays free for the person's own notes.
     const offset = plan.files.has(CONTEXT_FILE) ? 3 : 1;
+    const { answers } = plan;
     this.registry.type(context.projectType).documents.forEach((name, index) => {
       const template = this.registry.template(name);
       const file = findDocument(template, this.files.keys()) ?? `${String(index + offset).padStart(2, "0")}-${template.file}`;
-      plan.write(file, renderTemplate(template.content, context), force);
+      plan.write(file, renderTemplate(template.content, context, answers), force);
     });
   }
 
@@ -420,6 +427,11 @@ class Plan {
   constructor(project: Project) {
     this.project = project;
     this.files = new Map(project.files);
+  }
+
+  /** What the questions file says now, also when this run has just written it. */
+  get answers(): Answers {
+    return collectAnswers(this.files.get(QUESTIONS_FILE) ?? "");
   }
 
   write(name: string, content: string, force: boolean | undefined): void {

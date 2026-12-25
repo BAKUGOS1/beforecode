@@ -134,10 +134,10 @@ describe("command line", { concurrency: 8 }, () => {
       assert.equal(stopped.code, 1);
       assert.match(stopped.err, /Nothing was written/);
       assert.deepEqual(await box.list(), []);
-      const typed = await box.answer(["Demo", "Habits", "", "", "web app", "Mobile app", "", "", "", "", ""], "start", "--dry-run");
+      const typed = await box.answer(["Demo", "Habits", "", "", "", "web app", "Mobile app", "", "", "", "", ""], "start", "--dry-run");
       assert.match(typed.out, /"web app" is not in the list/);
       assert.match(typed.out, /Type: Mobile app\n/);
-      const done = await box.answer(["Demo", "Android habit tracker", "students", "", "", "streaks, reminders", "", "", "", ""], "start");
+      const done = await box.answer(["Demo", "Android habit tracker", "students", "", "", "", "streaks, reminders", "", "", "", ""], "start");
       assert.equal(done.code, 0, done.err);
       assert.match(done.out, /Mobile app \(guessed from "android"/);
       assert.match(await box.read("docs/00-project-context.md"), /- streaks\n- reminders/);

@@ -1,6 +1,9 @@
 import { BeforeCodeError } from "../errors.js";
 import { closest } from "./text.js";
 import { headingKey, parseOutline } from "./markdown.js";
+import { QUESTIONS } from "./questions.js";
+import { TABLE } from "./requirements.js";
+import { BLOCK_FIELDS } from "./template.js";
 
 export const PACK_SCHEMA = 1;
 
@@ -53,9 +56,7 @@ export function isPortableName(name: string): boolean {
 }
 
 export const TEMPLATE_VARIABLES = ["projectName", "projectType"];
-export const TEMPLATE_BLOCKS = [
-  "idea", "problem", "users", "features", "features-table", "out-of-scope", "tech", "ai-mode", "deadline"
-];
+export const TEMPLATE_BLOCKS = [...BLOCK_FIELDS.keys(), TABLE, ...QUESTIONS.map(({ id }) => `answer-${id}`)];
 
 /** Checks pack.json by hand, so a pack author gets one clear list of mistakes. */
 export function parseManifest(input: unknown, source: string): PackManifest {
@@ -164,7 +165,7 @@ export function lintTemplates(pack: Pack): string[] {
       if (!known.includes(match[2]!)) problems.push(`${template.file}: unknown placeholder ${match[0]}`);
     }
     for (const line of template.content.split("\n")) {
-      if (/\{\{\s*block:/.test(line) && !/^\s*\{\{\s*block:[a-z-]+\s*\}\}\s*$/.test(line)) {
+      if (/\{\{\s*block:/.test(line) && !/^\s*\{\{\s*block:[a-z0-9-]+\s*\}\}\s*$/.test(line)) {
         problems.push(`${template.file}: a block placeholder must be alone on its line`);
       }
     }
