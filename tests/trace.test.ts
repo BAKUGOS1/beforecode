@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findCircle, traceProject } from "../src/core/trace.js";
-import { Sandbox } from "./helpers.js";
+import { Sandbox, cpuSeconds } from "./helpers.js";
 
 const PRD = `# PRD
 
@@ -128,11 +128,11 @@ test("own column names, code blocks and comments are read as a person means them
 });
 
 test("hostile tables are read quickly", () => {
-  const started = Date.now();
+  const started = process.cpuUsage();
   const long = "a-".repeat(40_000);
   const chain = Array.from({ length: 5_000 }, (_, index) => `| BP-${index + 1} | ${index} | FR-1 to FR-${"9".repeat(9)} | BP-${index} | TODO |`);
   trace({ "qa-test-plan": tests(`| TC-001 | ${long} | ${"(".repeat(40_000)} | x |`), "build-plan": tasks(...chain) });
-  assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms`);
+  assert.ok(cpuSeconds(started) < 8);
 });
 
 test("beforecode trace shows which tests and tasks name a requirement", () =>

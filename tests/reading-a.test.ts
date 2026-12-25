@@ -6,7 +6,7 @@ import { detectType } from "../src/core/detect.js";
 import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
 import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
 import { loadRegistry } from "../src/workspace/packs.js";
-import { Sandbox } from "./helpers.js";
+import { Sandbox, cpuSeconds } from "./helpers.js";
 
 const registry = await loadRegistry(PACKAGE_ROOT, []);
 const features = (body: string) => parseIdeaDetails(`# Khata\n\nA ledger.\n\n## Features\n\n${body}\n`);
@@ -269,7 +269,6 @@ test("one word with two meanings does not decide the project type", () => {
 });
 
 test("hostile text is still read quickly", () => {
-  // Processor time, because other programs on a busy computer must not make this fail.
   const started = process.cpuUsage();
   parseList("1,22,".repeat(20_000));
   parseIdeaDocument(`${"Users: ".repeat(20_000)}\n${"- a\n\n".repeat(20_000)}`);
@@ -279,9 +278,8 @@ test("hostile text is still read quickly", () => {
   parseIdeaDocument("Users:\nDeadline:\n\n".repeat(20_000) + "Users:\n- a\n\n".repeat(20_000) + "Users:\na.\nb.\n".repeat(5_000));
   hasPlaceholder(`undecided about ${"a ".repeat(50_000)}`);
   for (const text of ["[".repeat(50_000), `[a ${"b ".repeat(50_000)}`, ", ".repeat(50_000), "not ".repeat(20_000)]) hasPlaceholder(text);
-  const seconds = process.cpuUsage(started).user / 1e6;
   // About 2 seconds. A pattern that is tried in too many ways needs minutes.
-  assert.ok(seconds < 8, `${seconds} s`);
+  assert.ok(cpuSeconds(started) < 8);
 });
 
 describe("start --from", { concurrency: 4 }, () => {

@@ -103,3 +103,8 @@ export class Sandbox {
     return (await readdir(join(this.cwd, path)).catch(() => [])).sort();
   }
 }
+
+/** Processor time in seconds since a start value. Other programs on a busy computer do not count. */
+export function cpuSeconds(started: NodeJS.CpuUsage): number {
+  return process.cpuUsage(started).user / 1e6;
+}

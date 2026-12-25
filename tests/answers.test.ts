@@ -3,7 +3,7 @@ import test from "node:test";
 import { emptyContext, parseContextDetails, parseContextDocument, parseIdeaDetails, parseIdeaDocument, renderContextDocument, type ProjectContext } from "../src/core/context.js";
 import { collectAnswers, parseQuestions, renderQuestionsDocument } from "../src/core/questions.js";
 import { missingBlocks, renderTemplate, syncDocument } from "../src/core/template.js";
-import { Sandbox } from "./helpers.js";
+import { Sandbox, cpuSeconds } from "./helpers.js";
 
 const CONTEXT = "docs/00-project-context.md";
 const QUESTIONS = "docs/01-open-questions.md";
@@ -217,12 +217,12 @@ test("answers from an idea file read back exactly as they were written", () => {
 });
 
 test("thousands of answers and commands are read quickly", () => {
-  const started = Date.now();
+  const started = process.cpuUsage();
   parseIdeaDocument("## Security\n\n- x\n".repeat(20_000));
   parseIdeaDocument(`## Setup\n\n${"make a ".repeat(5_000)}\n\n${"## Setup\n\nnpm ci \\\n".repeat(1_000)}`);
   parseIdeaDocument(`## Commands\n\nnpm ci ${"1".repeat(50_000)}\`x\n${"`npm run ".repeat(5_000)}`);
   collectAnswers(renderQuestionsDocument(context(), { answers: new Map([["limits", "- x\n".repeat(20_000).trim()]]) }));
-  assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms`);
+  assert.ok(cpuSeconds(started) < 8);
 });
 
 test("the interview asks for goals and says how it read an answer that sounds undecided", () =>
