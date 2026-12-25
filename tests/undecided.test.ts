@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseContextDocument, parseIdeaDetails, parseIdeaDocument, parseList } from "../src/core/context.js";
+import { parseContextDocument, parseIdeaDetails, parseIdeaDocument, parseList, withoutPostponed } from "../src/core/context.js";
 import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
 import { collectAnswers, moveAnswers, parseQuestions, settleQuestions } from "../src/core/questions.js";
 import { Sandbox } from "./helpers.js";
 
 const QUESTIONS = "docs/01-open-questions.md";
-const DOUBTS = ["We don't know yet", "I do not know", "abhi socha nahi", "mujhe nahi pata", "Hume abhi nahi pata", "will decide later", "We'll decide later", "We haven't decided", "I'm not sure", "baad me sochenge", "मुझे नहीं पता"];
+const question = (id: string, answer: string, box = " ") => `- [${box}] What? <!-- question:${id} -->\n  - Answer: ${answer}\n`;
+const DOUBTS = ["We don't know yet", "I do not know", "abhi socha nahi", "mujhe nahi pata", "Hume abhi nahi pata", "will decide later", "We'll decide later", "We haven't decided", "I'm not sure", "baad me sochenge", "मुझे नहीं पता", "Yet to be decided", "Still to be decided.", "Yet to be confirmed", "Yet to decide", "still thinking", "TBA", "kuch nahi pata"];
 
 test("'we do not know' is no decision in any wording, and a sentence with these words is one", () => {
   for (const text of DOUBTS) assert.deepEqual([isUnknown(text), isDecided(text), hasPlaceholder(`- Users: ${text}`)], [true, false, true], text);
@@ -25,6 +26,46 @@ test("a doubt in a comma list stays with the item before it, and no word is lost
   assert.deepEqual(understood.map((item) => item.field), ["Target Users", "MVP Features"], "the technology is not understood as a decision");
 });
 
+test("a doubt with its own words stays with the item too", () => {
+  assert.deepEqual(parseList("Login, chat, not sure yet if we need it, export"), ["Login", "chat, not sure yet if we need it", "export"]);
+  assert.equal(isDecided("chat, not sure yet if we need it"), false);
+  assert.equal(isDecided("People stand at the gate, not sure which slot is free"), true);
+});
+
+test("an answer that tells the product to ask is a decision, and a tick makes any answer final", () => {
+  for (const answer of ["Ask the assistant a question and get an answer", "Ask the user before it sends, deletes or pays for anything", "Ask Claude a question and see the reply"]) {
+    const [found] = parseQuestions(question("metric", answer));
+    assert.deepEqual([found!.answered, found!.answer], [true, answer]);
+  }
+  for (const answer of ["ask the client about it", "Ask our project lead", "I will ask Ravi which one is cheaper", "Yet to be decided"]) assert.equal(parseQuestions(question("metric", answer))[0]!.answered, false, answer);
+  const ticked = question("metric", "maybe 50 a week", "x");
+  assert.deepEqual([parseQuestions(ticked)[0]!.answer, collectAnswers(ticked).get("metric")], ["maybe 50 a week", "maybe 50 a week"]);
+});
+
+test("a bold line below a label is part of its value, unless it names a part", () => {
+  const { context, understood } = parseIdeaDetails("# Shop\n\nBilling app.\n\nProblem:\nPeople forget to pay and\n**every month**\nmoney is lost.\n\nUsers:\n**Shop owner**\n**Helper**\n");
+  assert.equal(context.problem, "People forget to pay and\n**every month**\nmoney is lost.");
+  assert.deepEqual([context.users, context.idea], [["**Shop owner**", "**Helper**"], "Billing app."]);
+  assert.deepEqual(understood.map((item) => item.field), ["Problem", "Target Users"]);
+  assert.equal(parseIdeaDocument("Problem:\nMoney is lost\n**Users**\nOwners\n").problem, "Money is lost");
+
+  // Bullets below bold lines are the items, and the bold lines are kept.
+  const grouped = parseIdeaDetails("Shop app.\n\nFeatures:\n**Login**\n- by mail\n- by phone\n**Reports**\n- per day\n");
+  assert.deepEqual(grouped.context.features, ["by mail", "by phone", "per day"]);
+  for (const word of ["**Login**", "**Reports**"]) assert.ok(grouped.context.idea.includes(word), word);
+
+  const apart = parseIdeaDetails("Shop app.\n\nUsers:\n\n**Shop owner**\nwrites the bills\n");
+  assert.match(apart.context.idea, /Users:\n\n\*\*Shop owner\*\*\nwrites the bills/);
+  assert.deepEqual(apart.notUsed.map((item) => item.section), ["Users"]);
+});
+
+test("a roadmap that also names the first version is not called 'later'", () => {
+  const roadmap = "Billing app.\n\n## Roadmap\n\n- Phase 1: login\n- Phase 2: pay";
+  assert.deepEqual(withoutPostponed(roadmap), { now: roadmap, later: "" });
+  assert.equal(withoutPostponed("Billing app.\n\n## Roadmap\n\n- Phase 2: pay\n- v1.1: export").now, "Billing app.");
+  assert.equal(withoutPostponed("Billing app.\n\n## Later\n\n- Phase 1 extras").now, "Billing app.");
+});
+
 test("start keeps the doubt, leaves the question open and gives the item no requirement", () =>
   Sandbox.use(async (box) => {
     await box.ok("start", "--type", "small", "--idea", "Court booking", "--tech", "Flutter or React Native, not decided yet", "--features", "Login, chat, not sure, payments");
@@ -34,8 +75,6 @@ test("start keeps the doubt, leaves the question open and gives the item no requ
     assert.match(agents, /### Tech choices\n\n- Flutter or React Native, not decided yet\n/);
     assert.match(agents, /- FR-002 \(Must\): payments\. Done when: TBD\n- chat, not sure\n/);
   }));
-
-const question = (id: string, answer: string, box = " ") => `- [${box}] What? <!-- question:${id} -->\n  - Answer: ${answer}\n`;
 
 test("an answer that leaves something open does not answer its question anywhere", () => {
   const read = (id: string, answer: string) => {

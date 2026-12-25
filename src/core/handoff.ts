@@ -64,7 +64,7 @@ function scopeLists({ context, audit, docsPath }: HandoffInput): { build: string
   const file = (trace.requirements[0] ?? trace.undecided[0])?.file;
   if (!file) return { build: formatList(context.features), skip: formatList(context.outOfScope) };
   // Nothing may get lost: a feature without a row, or a row or feature that is not decided yet.
-  const rows = new Set(scope.undecided.map((item) => textKey(item.text)));
+  const rows = new Set(trace.undecided.map((item) => textKey(item.text)));
   const build = [
     ...scope.build.map(requirementLine),
     ...scope.undecided.map((item) => label({ ...item, priority: "" })),

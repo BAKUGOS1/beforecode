@@ -243,9 +243,12 @@ export function parseQuestions(markdown: string, context: ProjectContext | null 
   });
 }
 
-/** An answer that leaves something open is no decision, so no other document may show it as one. */
-function decidedAnswer({ answer, gap }: ParsedQuestion): string | null {
-  return gap === "open" ? null : answer;
+/**
+ * An answer that leaves something open is no decision, so no other document may show it as one.
+ * When the person has ticked the question, the answer is final, whatever it looks like.
+ */
+function decidedAnswer({ answer, gap, answered, byContext }: ParsedQuestion): string | null {
+  return gap === "open" && (!answered || byContext) ? null : answer;
 }
 
 /**

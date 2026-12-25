@@ -151,7 +151,8 @@ export function findGaps({ documents, trace, drift, scope, context, contextFile,
   if (trace.tasksTraceable) add("no-task", idle, (names) => `no task names ${names}`, task.where, task.fix);
   if (!trace.tasks.length && !idle.length && documents.some((doc) => doc.file)) gaps.push({ kind: "no-task", message: "no task is written yet", file: task.where, fix: "Run beforecode next --task to see where the first one belongs." });
 
-  const rows = new Set(scope.undecided.map((item) => textKey(item.text)));
+  // A row that waits for a later version settles its feature too.
+  const rows = new Set(trace.undecided.map((item) => textKey(item.text)));
   const undecided = [...scope.undecided.map((item) => name(item.id, item.text || "TBD")), ...(context?.features ?? []).filter((item) => !isDecided(item) && !rows.has(textKey(item))).map((item) => `"${item}"`)];
   if (undecided.length) gaps.push({ kind: "undecided", message: `not decided yet: ${some(undecided)}`, file: scope.undecided.length ? path(scope.undecided[0]!.file) : contextPath, fix: `Write what is decided in ${contextPath} and in the requirement, or set the priority to Later.` });
 

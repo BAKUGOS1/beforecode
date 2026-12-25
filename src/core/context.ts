@@ -15,7 +15,7 @@ import {
 } from "./markdown.js";
 import { appendText, neutralize } from "./blocks.js";
 import { FIELDS, findField, findQuestion, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
-import { isDecided, isPlaceholder, isUnknown, startsUndecided } from "./placeholder.js";
+import { isDecided, isDoubt, isPlaceholder, isUnknown, startsUndecided } from "./placeholder.js";
 import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const UNKNOWN = "TBD";
@@ -113,7 +113,7 @@ function splitCommas(text: string): string[] {
   items.forEach((item, index) => {
     const text = index ? item.replace(/^\s*and\s+/i, "") : item;
     if (!text.trim()) return;
-    if (result.length && isUnknown(text)) result.push(`${result.pop()},${item}`);
+    if (result.length && isDoubt(text)) result.push(`${result.pop()},${item}`);
     else result.push(text);
   });
   return result;
@@ -153,7 +153,7 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
       const bullet = BULLET.exec(line.replaceAll("\t", "    "));
       const last = items.at(-1);
       // A heading or a line of dashes ends the list item above it, also without a blank line.
-      const isBreak = parseHeading({ text: line, code: false }) !== null || RULE.test(line);
+      const isBreak = parseHeading({ text: line, code: false }) !== null || RULE.test(line) || BOLD_LINE.test(line);
       if (isBreak) rest.push(line);
       else if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
       else if (bullet) {
@@ -241,6 +241,8 @@ interface Label {
   value: string;
   bullet: boolean;
   bold: boolean;
+  /** "**Title**" alone on a line. It can also be a stressed line of the text above it. */
+  alone: boolean;
   /** False for "10:30" and "https://". */
   spaced: boolean;
 }
@@ -254,11 +256,11 @@ const BOLD_LINE = /^ {0,3}(\*{2,3}|_{2,3})(?!\s)([^:*_]{1,60})\1\s*$/;
 function readLabel(line: Line): Label | null {
   if (line.code) return null;
   const bold = BOLD_LINE.exec(line.text);
-  if (bold) return { title: bold[2]!.trim(), value: "", bullet: false, bold: true, spaced: true };
+  if (bold) return { title: bold[2]!.trim(), value: "", bullet: false, bold: true, alone: true, spaced: true };
   const match = LABEL.exec(line.text);
   if (!match) return null;
   const [, bullet, marks, title, value] = match;
-  return { title: title!.trim(), value: value!.trim(), bullet: bullet !== undefined, bold: marks !== "", spaced: /^(?:\s|$)/.test(value!) };
+  return { title: title!.trim(), value: value!.trim(), bullet: bullet !== undefined, bold: marks !== "", alone: false, spaced: /^(?:\s|$)/.test(value!) };
 }
 
 interface Group {
@@ -302,14 +304,24 @@ function splitLater(lines: Line[]): { now: Line[]; later: Group[] } {
   return { now, later };
 }
 
+/** True when a roadmap also says what comes now, such as "Phase 1: login". */
+function namesFirstVersion(lines: Line[], start: number, level: number): boolean {
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if ((parseHeading(lines[index]!)?.level ?? 9) <= level) return false;
+    if (/\b(?:(?:phase|version|release|milestone|step|v) ?(?:1|one|i)(?![\w.]*\d)|(?:first|this) (?:version|release|phase)|mvp)\b|^\W*now\b/i.test(lines[index]!.text)) return true;
+  }
+  return false;
+}
+
 /** Takes the sections that wait for a later version out of a text, together with a heading that then stands above nothing. */
 export function withoutPostponed(text: string): { now: string; later: string } {
   const [now, later]: [Line[], Line[]] = [[], []];
   let level = 0;
-  for (const line of scanLines(text)) {
+  const all = scanLines(text);
+  for (const [index, line] of all.entries()) {
     const heading = parseHeading(line);
     if (heading && level && heading.level <= level) level = 0;
-    if (heading && !level && postponed(heading.title)) {
+    if (heading && !level && postponed(heading.title) && !(/\broad ?map\b/i.test(heading.title) && namesFirstVersion(all, index, heading.level))) {
       level = heading.level;
       while (now.length && (!now.at(-1)!.text.trim() || (parseHeading(now.at(-1)!)?.level ?? 9) < level)) now.pop();
       now.push({ text: "", code: false });
@@ -469,6 +481,8 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
   let gap = false;
   let hasText = label.value !== "";
   let hasList = false;
+  // When the value begins with "**Login**", the next bold line is the next group of the same list.
+  const isGrouped = start < lines.length && isBoldText(lines[start]!);
   for (let index = start; index < lines.length; index += 1) {
     const line = lines[index]!;
     if (!line.text.trim() && !line.code) {
@@ -476,7 +490,7 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
       continue;
     }
     const indented = line.code || /^\s/.test(line.text);
-    const isItem = indented || BULLET.test(line.text) || splitRow(line.text) !== null;
+    const isItem: boolean = indented || BULLET.test(line.text) || splitRow(line.text) !== null || (isGrouped && hasList && !gap && isBoldText(line));
     if (!(hasList && indented) && endsLabel(line, isList)) break;
     if (label.bullet && !indented) break;
     if (!label.bullet) {
@@ -501,8 +515,14 @@ function endsLabel(line: Line, isList: boolean): boolean {
   if (!label) return false;
   // "- Users: add and remove them" can be an item in a list of features.
   if (label.bullet) return !isList && namesPart(label.title);
+  if (label.alone) return namesPart(label.title) || findQuestion(label.title) !== undefined;
   // "Budget: 5000" is a label too, but "money, for example: 500" is a sentence and "10:30" is a time.
   return namesPart(label.title) || (label.spaced && /^[^\s,]+(?: [^\s,]+){0,2}$/.test(label.title));
+}
+
+/** A bold line that is not the name of a part, such as "**Shop owner**". */
+function isBoldText(line: Line): boolean {
+  return !line.code && BOLD_LINE.test(line.text) && !endsLabel(line, false);
 }
 
 /** Reads "Problem: ..." lines as small sections, but only when the label is a name we know. */
@@ -515,16 +535,20 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
     // "- Security: locks the door" can be one item of a list, so a question needs a label of its own.
     const isKnown = label !== null && (namesPart(label.title) || (!label.bullet && findQuestion(label.title) !== undefined));
     const end = isKnown ? labelEnd(lines, index + 1, label) : null;
-    if (!label || end === null) {
+    // "Users:" above an empty line and "**Shop owner**" has a value that nobody can cut out safely, so all of it stays in the idea.
+    let below = index + 1;
+    if (label?.value === "" && end === below) while (below < lines.length - 1 && !lines[below]!.text.trim()) below += 1;
+    const isCutOff = label?.value === "" && end === index + 1 && below < lines.length && isBoldText(lines[below]!);
+    if (!label || end === null || isCutOff) {
       rest.push(lines[index]!);
       index += 1;
       continue;
     }
-    const below = lines.slice(index + 1, end);
+    const own = lines.slice(index + 1, end);
     const value = { text: label.value, code: false };
     // The lines below "- Users: owners and" only continue it, unless they are a list.
-    const isWrapped = label.bullet && label.value && below.every((line) => line.text.trim() && !line.code && !BULLET.test(line.text));
-    sections.push({ title: label.title, level: 3, lines: isWrapped ? [{ ...value, text: squash(linesToText([value, ...below])) }] : [value, ...below] });
+    const isWrapped = label.bullet && label.value && own.every((line) => line.text.trim() && !line.code && !BULLET.test(line.text));
+    sections.push({ title: label.title, level: 3, lines: isWrapped ? [{ ...value, text: squash(linesToText([value, ...own])) }] : [value, ...own] });
     index = end;
     // The label is taken out, so the empty lines around it become one gap.
     while (!rest.at(-1)?.text.trim() && index < lines.length && !lines[index]!.text.trim()) index += 1;
@@ -542,7 +566,8 @@ function unreadLabels(lines: Line[]): NotUsed[] {
     const text = line.text.trim();
     if (line.code || text.length > 80 || BULLET.test(text) || SENTENCE.test(text)) return [];
     const title = groupHeading(line)?.title;
-    if (title !== undefined) return BULLET.test(written[index + 1]?.text ?? "") ? [{ section: title, text }] : [];
+    const next = written[index + 1];
+    if (title !== undefined) return next && (BULLET.test(next.text) || (namesPart(title) && isBoldText(next))) ? [{ section: title, text }] : [];
     const name = text.split(/\s[-–—]\s/)[0]!;
     return namesPart(name) ? [{ section: name, text }] : [];
   });

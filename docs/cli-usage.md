@@ -109,7 +109,7 @@ A plan is **ready** when all of this is true:
 
 `doctor` also lists **gaps**. They do not block the start: a Must requirement without acceptance criteria, a test or a task, a plan without any task, a feature or requirement that is not decided yet, an id that two rows share, or a feature without a row. The words must match, so use the same words in the context and in the requirements table.
 
-"To be decided", "not sure", "we don't know yet", "will decide later", "pata nahi" and "TBD, ask Ravi" count as not decided, also at the end of a line, as in "Chat, not sure". "None" is an answer.
+"To be decided", "not sure", "we don't know yet", "will decide later", "pata nahi" and "TBD, ask Ravi" count as not decided, also at the end of a line, as in "Chat, not sure". "None" is an answer. If BeforeCode reads a real answer as open, tick its box: a ticked answer is final.
 
 You can delete a template section you do not need, unless it is a required one. Write `N/A` there instead. To drop a whole required document, make `N/A` and the reason its only text.
 
@@ -149,7 +149,8 @@ How `next` reads the Status column:
 | Done, Completed, Merged, Shipped, a tick, also with a date, a version or `#12` | Done |
 | Done with any other word, such as "Done (tests failing)" or "Done 50%" | Not done, and `next` says why |
 | Blocked, On hold, Paused, Waiting | Not started now |
-| Cancelled, Dropped, Skipped, Won't, Later, Phase 2, v2 | Not needed |
+| Cancelled, Dropped, Skipped, Won't, Not needed, Out of scope, Not in v1 | Not needed |
+| Later, Deferred, Postponed, Parked, Phase 2, v2, Next release, After launch, Future, Nice to have | Not needed in v1 |
 | Anything else, such as "Backlog" or "In review" | To do |
 
 When every task is marked done, `next` lists what a person still has to check, and the tasks that were left out.

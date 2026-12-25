@@ -31,12 +31,12 @@ async function setTasks(box: Sandbox, ...rows: string[]): Promise<void> {
 test("only a status that says so takes a task out of the plan, and the last step names it", () =>
   Sandbox.use(async (box) => {
     await readyPlan(box, "| BP-001 | Form | FR-001, FR-002 | None | Done |");
-    for (const status of ["Backlog", "Not yet", "Could", "Out for review", "Dropdown half built", "Nice to have"]) {
+    for (const status of ["Backlog", "Not yet", "Could", "Out for review", "Dropdown half built"]) {
       await setTasks(box, "| BP-001 | Form | FR-001, FR-002 | None | Done |", `| BP-002 | List | FR-002 | None | ${status} |`);
       const step = await box.json("next");
       assert.deepEqual([step.kind, step.task?.id, step.progress], ["task", "BP-002", { done: 1, total: 2 }], status);
     }
-    for (const status of ["Cancelled", "canceled", "Dropped", "Skipped", "Won't do", "Later", "Phase 2", "v2", "~~Later~~"]) {
+    for (const status of ["Cancelled", "canceled", "Dropped", "Skipped", "Won't do", "Later", "Phase 2", "v2", "~~Later~~", "Out of scope", "Deferred", "Postponed", "Parked", "Not in v1", "Not planned", "After launch", "Post-MVP", "Next release", "Future", "Nice to have", "Version 2", "Phase two"]) {
       await setTasks(box, "| BP-001 | Form | FR-001, FR-002 | None | Done |", `| BP-002 | List | FR-002 | None | ${status} |`);
       const step = await box.json("next");
       assert.equal(step.kind, "verify", status);
@@ -64,6 +64,11 @@ test("a task for a requirement that is not decided waits, and the strict check f
     await setTasks(box, "| BP-001 | Form | FR-001 | None | Done |", "| BP-002 | List | FR-002 | None | To do |");
     step = await box.json("next");
     assert.deepEqual([step.kind, /Not in v1, so left out: BP-002/.test(step.reminders.join())], ["verify", true]);
+    assert.deepEqual([await gaps(box), await reasons(box)], [[], []], "Later settles the feature as well");
+    await box.ok("handoff");
+    const agents = await box.read("AGENTS.md");
+    assert.equal(agents.split("Sharing rules, to be decided").length, 2);
+    assert.match(agents, /### Do not build in v1\n[^#]*- FR-002 \(Later\): Sharing rules, to be decided\n/);
   }));
 
 test("a test has to pass only with the last open task of its requirements", () =>
