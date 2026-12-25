@@ -17,4 +17,6 @@
 
 Add any other document with `beforecode add <template>`, and see all of them with `beforecode list templates`.
 
+To see a finished plan, open the [CRM example](../examples/saas-crm-pro/README.md). It has the type `crm` and two extra documents.
+
 Need another type? Make a [template pack](template-packs.md).

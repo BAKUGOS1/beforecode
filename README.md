@@ -180,7 +180,7 @@ Need another type? [Make a template pack](docs/template-packs.md) with JSON and 
 ## Examples and references
 
 - [Examples gallery](examples/README.md)
-- [SaaS CRM Pro reference pack](examples/saas-crm-pro/README.md)
+- [SaaS CRM Pro, a finished plan](examples/saas-crm-pro/README.md)
 - [AI Video Editor reference pack](examples/ai-video-editor/README.md)
 - [Browser QA Agent reference pack](examples/browser-qa-agent/README.md)
 - [Example quality standard](examples/example-quality-standard.md)

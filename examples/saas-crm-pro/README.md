@@ -1,68 +1,37 @@
-# SaaS CRM Pro Reference Pack
+# SaaS CRM Pro: a finished plan
 
-Hand-written reference documents for an invented multi-tenant B2B CRM.
+A small CRM for service businesses, planned from an idea of one page to a plan that a coding agent can build. `beforecode check --strict` passes in this folder. The product, the interviews and all numbers are invented.
 
-They were written before BeforeCode had its present file names and checks. They show how much detail a plan can have, but they are not output of the CLI, and `beforecode check` does not call them ready.
+## What to look at
 
-## Product Summary
+1. [idea.md](idea.md): what a person wrote at the start.
+2. [Project context](docs/00-project-context.md) and [open questions](docs/01-open-questions.md): the source of truth. The seven questions about this product, such as "What counts as a duplicate?", were added by hand.
+3. [AGENTS.md](AGENTS.md): what a coding agent reads first. `beforecode handoff` wrote it.
 
-A lightweight CRM for small and mid-sized service businesses that need to capture leads, assign owners, schedule follow-ups, convert qualified leads into deals, and monitor pipeline health.
+Then follow one rule through the plan. "Stop a second lead with the same phone number" is a line in the idea and becomes:
 
-## Primary Workflow
-
-```text
-Lead captured
-→ owner assigned
-→ follow-up scheduled
-→ notes and activities logged
-→ lead qualified
-→ converted to deal
-→ deal moves through pipeline
-→ manager reviews performance
-```
-
-## Document Map
-
-| File | Purpose |
+| Where | What it says |
 |---|---|
-| `00-project-context.md` | Source-of-truth context and constraints |
-| `01-open-questions.md` | Decisions that must not be invented |
-| `03-prd.md` | Product requirements and acceptance criteria |
-| `04-trd.md` | Architecture, modules, risks, and implementation sequence |
-| `05-erd.md` | Database entities, relations, indexes, and RLS notes |
-| `06-api-spec.md` | API/action contracts and validation rules |
-| `07-ux-flows.md` | Screens, flows, states, and edge cases |
-| `08-permission-matrix.md` | Role access rules and audit expectations |
-| `09-qa-test-plan.md` | Regression suite, negative tests, and release gates |
-| `10-ai-handoff.md` | Instructions for AI coding agents |
+| [Requirements](docs/05-prd.md) | FR-005 and how to check it |
+| [Business rules](docs/03-business-requirements.md) | BR-003: archived leads count, a shared email does not |
+| [Database](docs/08-database-schema.md) | A unique phone number per organization |
+| [API](docs/09-api-documentation.md) | The error `DUPLICATE_LEAD` |
+| [Screens](docs/ux-flows.md) | What the person sees |
+| [Tests](docs/10-qa-test-plan.md) and [tasks](docs/11-implementation-plan.md) | TC-010 and BP-006 |
 
-## What This Example Teaches
-
-- How to define multi-tenant SaaS scope before coding.
-- How much detail the PRD, database, and API documents need.
-- How to document archive-first delete, ownership, duplicate checks, and role access.
-- How to prepare QA tests that map to real workflows.
-- How to give AI coding agents safe implementation boundaries.
-
-## Suggested Stack
-
-| Layer | Recommendation |
-|---|---|
-| Frontend | Next.js with JavaScript/JSX |
-| UI | shadcn/ui, light mode, responsive tables |
-| Forms | React Hook Form + Zod |
-| Data | TanStack Query |
-| Backend | Next.js route handlers or server actions |
-| Database | Supabase Postgres |
-| Auth | Supabase Auth + JWT |
-| Security | Supabase RLS with organization-level isolation |
-
-## Start From This Context
-
-Copy [00-project-context.md](00-project-context.md) into your own project as `idea.md`, then run:
+## How it was made
 
 ```bash
 npx beforecode start --from idea.md
+npx beforecode add ux-flows
+npx beforecode add decision-record "Let the database decide who sees a record"
 ```
 
-This makes a new plan from the idea, the users and the scope. It does not recreate the documents in this folder.
+These commands made the documents, already with the goals, users, features and limits from the idea. Then a person answered the open questions and filled in the rest by hand, with `npx beforecode sync` after each change of the context or the answers. At the end:
+
+```bash
+npx beforecode check --strict
+npx beforecode handoff
+```
+
+To try it, copy this folder out of the repository, change a feature in the project context, and run `npx beforecode sync`.
