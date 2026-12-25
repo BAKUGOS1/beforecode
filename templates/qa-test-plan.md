@@ -2,9 +2,9 @@
 
 ## Objective
 
-<!-- What must be proven before release? -->
+<!-- What must be proven before release? The workflows that must never break come from the open questions. -->
 
-TBD
+{{block:answer-critical}}
 
 ## Scope
 
@@ -18,6 +18,12 @@ TBD
 | ID | Requirement | Scenario | Expected Result | Priority |
 |---|---|---|---|---|
 | TC-001 | TBD | TBD | TBD | TBD |
+
+## Manual Checks
+
+<!-- What a person tests by hand comes from the open questions. Below it, name the person, the phone or browser, and the account. -->
+
+{{block:answer-manual}}
 
 ## Test Data and Environments
 

@@ -1,4 +1,4 @@
-import type { ProjectAudit } from "../../core/audit.js";
+import type { ProjectAudit, SectionAudit } from "../../core/audit.js";
 import { CONTEXT_FILE, DEFAULT_NAME } from "../../core/context.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
@@ -35,8 +35,7 @@ export const doctor: Command = {
       if (!doc.file || doc.score === 100) continue;
       text.push("", `${project.path(doc.file)}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
       for (const section of doc.sections) {
-        const note = section.fromContext && project.hasContext ? " (comes from the project context)" : section.similar ? ` (did you mean "${section.similar}"?)` : "";
-        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${note}`);
+        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${sourceNote(section, audit, project)}`);
       }
     }
     if (audit.missing.length) text.push("", "Missing documents:", ...audit.missing.map((name) => `  - ${name}`));
@@ -54,6 +53,12 @@ export const doctor: Command = {
     return { text, data, exitCode };
   }
 };
+
+function sourceNote(section: SectionAudit, audit: ProjectAudit, project: Project): string {
+  if (section.fromContext && project.hasContext) return " (comes from the project context)";
+  if (section.fromQuestions && audit.openQuestions) return ` (comes from ${project.path(QUESTIONS_FILE)})`;
+  return section.similar ? ` (did you mean "${section.similar}"?)` : "";
+}
 
 function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, moved: string[], handoff: { agents: HandoffState; handoff: HandoffState }): string[] {
   const steps: string[] = [];
@@ -79,15 +84,17 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, mov
   const problems = audit.problems.filter((problem) => problem.kind !== "empty-section");
   if (problems.length) steps.push(problems.length === 1 ? sentence(problems[0]!) : `Solve the ${problems.length} problems listed above. Each one names its fix.`);
 
-  if (audit.missing.length && project.hasContext) {
-    const count = plural(audit.missing.length, "missing document");
+  // Before the first init, the files are the person's own, and init does not add sections to them.
+  const added = project.hasConfig ? open.filter((section) => section.fromType).length : 0;
+  if ((audit.missing.length || added) && project.hasContext) {
+    const count = [...(audit.missing.length ? [plural(audit.missing.length, "missing document")] : []), ...(added ? [plural(added, "missing section")] : [])].join(" and ");
     if (project.savedType === audit.type) steps.push(`Run beforecode init to add ${count}.`);
     else steps.push(`To plan a "${audit.type}" project, change the Project Type in ${context}, then run beforecode init to add ${count}.`);
   }
   if (audit.openQuestions) {
     steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.path(QUESTIONS_FILE)}. Write "Answer: ..." below a question, or tick its box and write which document has the answer.`);
   }
-  if (open.some((section) => !(section.contextHeading && project.hasContext))) {
+  if (open.some((section) => !(section.fromType && added) && !(section.contextHeading && project.hasContext) && !(section.fromQuestions && audit.openQuestions))) {
     steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
   }
 

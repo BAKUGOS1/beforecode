@@ -1,14 +1,19 @@
-import { BULLET, CONTEXT_FILE, SENTENCE, UNKNOWN, contextTitle, isSettled, parseContextDocument, parseListSection, setContextField, type ProjectContext } from "./context.js";
-import { RULE, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
+import { BULLET, CONTEXT_FILE, SENTENCE, UNKNOWN, contextTitle, formatText, isSettled, parseContextDocument, parseListSection, setContextField, type ProjectContext } from "./context.js";
+import { appendText } from "./blocks.js";
+import { RULE, headingKey, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
 import { isDecided, isUnknown } from "./placeholder.js";
-import { joinRaw, splitRaw, squash } from "./text.js";
+import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
 
-interface QuestionSpec {
+/** A question that a project type adds. Its answer is the block "answer-<id>". */
+export interface TypeQuestion {
   id: string;
   group: string;
   text: string;
+}
+
+interface QuestionSpec extends TypeQuestion {
   /** The wording of v0.2, so older files are recognised. */
   was?: string;
   /** The field of the project context that answers the question. */
@@ -18,21 +23,21 @@ interface QuestionSpec {
 type TextField = "idea" | "problem";
 type ListField = "users" | "features" | "outOfScope" | "tech";
 
-const QUESTIONS: QuestionSpec[] = [
+export const QUESTIONS: QuestionSpec[] = [
   { id: "idea", group: "Product", text: "What exactly are we building?", field: "idea" },
   { id: "problem", group: "Product", text: "What user or business problem does this solve?", field: "problem" },
   { id: "features", group: "Product", text: "Which features are mandatory for the first launch?", was: "Which features are mandatory for MVP launch?", field: "features" },
   { id: "scope", group: "Product", text: "What is explicitly excluded from v1?", was: "What should be explicitly excluded from v1?", field: "outOfScope" },
-  { id: "metric", group: "Product", text: "What is the main success metric for v1?" },
+  { id: "metric", group: "Product", text: "What is the main success metric for v1?", was: "What is the primary success metric for v1?" },
   { id: "users", group: "Users and UX", text: "Who are the primary and secondary users?", was: "Who are the primary users and secondary users?", field: "users" },
   { id: "first-action", group: "Users and UX", text: "What is the first successful action a new user should complete?" },
-  { id: "screens", group: "Users and UX", text: "Which screens or flows are critical for the first version?" },
+  { id: "screens", group: "Users and UX", text: "Which screens or flows are critical for the first version?", was: "Which screens or flows are critical for MVP?" },
   { id: "tech", group: "Technical", text: "Which frontend, backend, database and login system should be used?", was: "Which frontend, backend, database, and auth stack should be used?", field: "tech" },
-  { id: "data", group: "Technical", text: "What data must be stored, protected, exported or audited?" },
+  { id: "data", group: "Technical", text: "What data must be stored, protected, exported or audited?", was: "What data must be stored, protected, exported, or audited?" },
   { id: "integrations", group: "Technical", text: "Which integrations or third-party services are required?" },
   { id: "critical", group: "QA and Release", text: "Which workflows must never break?" },
-  { id: "manual", group: "QA and Release", text: "What should be tested by hand before release?" },
-  { id: "limits", group: "QA and Release", text: "Which performance, security or reliability limits matter for v1?" }
+  { id: "manual", group: "QA and Release", text: "What should be tested by hand before release?", was: "What should be tested manually before release?" },
+  { id: "limits", group: "QA and Release", text: "Which performance, security or reliability limits matter for v1?", was: "What performance, security, or reliability constraints matter for v1?" }
 ];
 
 export interface Question {
@@ -40,6 +45,8 @@ export interface Question {
   text: string;
   /** What the person wrote, or null when the box was only ticked. */
   answer: string | null;
+  /** The same with its lines, lists and tables, ready for a document. */
+  formatted: string | null;
   answered: boolean;
   /** True when the answer is in the project context, so its own line stays empty. */
   inContext: boolean;
@@ -48,24 +55,71 @@ export interface Question {
 /** What BeforeCode writes when the project context answers a question. */
 const POINTER = `see ${CONTEXT_FILE}`;
 
+/** The text of each answer by the id of its question, ready for a document. TBD while the question is open. */
+export type Answers = ReadonlyMap<string, string>;
+
+export interface QuestionsInput {
+  /** Answers that are known from the start, such as a section of the idea file. */
+  answers?: Answers;
+  /** Questions that only this project type asks. */
+  extra?: TypeQuestion[];
+}
+
 /** Lists every question. The ones the context answers are ticked, so they can open again later. */
-export function renderQuestionsDocument(context: ProjectContext): string {
+export function renderQuestionsDocument(context: ProjectContext, { answers = new Map(), extra = [] }: QuestionsInput = {}): string {
+  const all: QuestionSpec[] = [...QUESTIONS, ...extra];
   const parts = [
     "# Open Questions",
     "Answer these before serious implementation starts, so nobody has to invent the answer. " +
       "Write the answer in place of TBD, or tick the box once it is settled somewhere else."
   ];
-  for (const group of new Set(QUESTIONS.map((question) => question.group))) {
-    const questions = QUESTIONS.filter((question) => question.group === group).map(({ id, text, field }) => {
-      const isAnswered = field !== undefined && isSettled(context[field]);
-      return `- [${isAnswered ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer: ${isAnswered ? POINTER : UNKNOWN}`;
+  for (const group of new Set(all.map((question) => question.group))) {
+    const questions = all.filter((question) => question.group === group).map((question) => {
+      const { id, field } = question;
+      return renderQuestion(question, field ? (isSettled(context[field]) ? POINTER : UNKNOWN) : answers.get(id) ?? UNKNOWN);
     });
     parts.push(`## ${group}`, questions.join("\n"));
   }
   return `${parts.join("\n\n")}\n`;
 }
 
-interface ParsedQuestion extends Question {
+function renderQuestion({ id, text }: TypeQuestion, answer: string): string {
+  return `- [${isDecided(answer) ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
+}
+
+/** Adds the questions that the file does not have yet, each one to its group. Every other byte stays. */
+export function addQuestions(markdown: string, questions: TypeQuestion[]): { content: string; added: TypeQuestion[] } {
+  const known = new Set(scanQuestions(markdown).flatMap(({ id, spec, text }) => [id, spec?.id, text]));
+  const added = questions.filter(({ id, text }) => !known.has(id) && !known.has(text));
+  return { content: added.reduce(addQuestion, markdown), added };
+}
+
+function addQuestion(markdown: string, question: TypeQuestion): string {
+  const text = renderQuestion(question, UNKNOWN);
+  const lines = scanLines(markdown);
+  const isGroup = (line: Line) => parseHeading(line)?.level === 2 && headingKey(parseHeading(line)!.title) === headingKey(question.group);
+  const heading = lines.findIndex(isGroup);
+  if (heading !== -1) {
+    const next = lines.findIndex((line, index) => index > heading && (parseHeading(line)?.level ?? 3) <= 2);
+    const last = lines.slice(0, next === -1 ? undefined : next).findLastIndex((line) => line.text.trim());
+    const eol = detectEol(markdown);
+    const raw = splitRaw(markdown);
+    const gap = last === heading ? eol : "";
+    raw[last]!.end = `${raw[last]!.end || eol}${gap}${text.replaceAll("\n", eol)}${eol}`;
+    const content = joinRaw(raw);
+    // An answer with an open code block would swallow the question.
+    if (scanQuestions(content).some(({ id }) => id === question.id)) return content;
+  }
+  return appendText(markdown, `## ${question.group}\n\n${text}`);
+}
+
+/** One line stands beside "Answer:". A longer text goes below it, far enough to the right to belong to it. */
+function belowLabel(answer: string): string {
+  if (!answer.includes("\n")) return ` ${BULLET.exec(answer)?.[2] ?? answer}`;
+  return `\n${answer.replace(/^(?=.)/gm, "    ")}`;
+}
+
+interface ParsedQuestion extends Omit<Question, "formatted"> {
   line: number;
   /** The line with the "Answer:" label. */
   answerLine: number | null;
@@ -77,6 +131,8 @@ interface ParsedQuestion extends Question {
   /** True when BeforeCode ticked the box and could not say so in the answer. */
   byContext: boolean;
   spec: QuestionSpec | undefined;
+  /** The answer with its lines and lists as they were written. */
+  body: string;
   /** The answer in the shape of its context field, or null when moving it would lose something. */
   value: string | string[] | null;
   /** Why the answer is not a value: it names another place, or it leaves something open. */
@@ -109,7 +165,7 @@ function scanQuestions(markdown: string): ParsedQuestion[] {
     const mark = MARK.exec(raw[index]!.text);
     const id = mark?.[1] ?? null;
     const spec = QUESTIONS.find((item) => (id ? item.id === id : item.text === text || item.was === text));
-    questions.push({ id, text, answer: null, answered: task ? task[1] !== " " : false, inContext: false, line: index, answerLine: null, start: index, end: index, hasMore: false, byContext: Boolean(mark?.[2]), spec, value: null, gap: null });
+    questions.push({ id, text, answer: null, answered: task ? task[1] !== " " : false, inContext: false, line: index, answerLine: null, start: index, end: index, hasMore: false, byContext: Boolean(mark?.[2]), spec, body: "", value: null, gap: null });
   });
 
   questions.forEach((question, position) => {
@@ -120,9 +176,11 @@ function scanQuestions(markdown: string): ParsedQuestion[] {
     question.answered = true;
     if (answer === POINTER) return;
     question.answer = answer;
-    if (!question.spec?.field) return;
     const { start, end, line } = question;
     const own = lines.slice(start, end + 1);
+    const { label, rows } = answerText(own);
+    question.body = readText(label, rows, indentOf(lines[line]!.text));
+    if (!question.spec?.field) return;
     // A checkbox right below the answer can be one of its items.
     const isNested = next !== undefined && indentOf(lines[next.line]!.text) > indentOf(lines[line]!.text);
     // A comment or a code block in the answer has no place in a field.
@@ -173,9 +231,23 @@ function readAnswer(lines: Line[], question: ParsedQuestion, end: number): strin
 }
 
 export function parseQuestions(markdown: string, context: ProjectContext | null = null): Question[] {
-  return scanQuestions(markdown).map(({ id, text, answer, answered, inContext, spec }) => ({
-    id, text, answer, answered, inContext: inContext || Boolean(context && spec?.field && isSettled(context[spec.field]))
+  return scanQuestions(markdown).map(({ id, text, answer, answered, inContext, body, spec }) => ({
+    id, text, answer, formatted: answer === null ? null : formatText(body), answered, inContext: inContext || Boolean(context && spec?.field && isSettled(context[spec.field]))
   }));
+}
+
+/**
+ * What a document says for each question. A ticked question without an answer is settled somewhere else, so
+ * its text is empty and not TBD. A question that is not in the file has no entry, so sync leaves its answer alone.
+ */
+export function collectAnswers(markdown: string): Answers {
+  const answers = new Map<string, string>();
+  for (const { id, spec, answer, answered, body } of scanQuestions(markdown)) {
+    const key = id ?? spec?.id;
+    if (!key || (answers.get(key) ?? UNKNOWN) !== UNKNOWN) continue;
+    answers.set(key, answer !== null ? formatText(body) : answered ? "" : UNKNOWN);
+  }
+  return answers;
 }
 
 /** The answer without its label. An empty first line is left out. */

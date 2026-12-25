@@ -1,11 +1,14 @@
 import type { Registry, TemplateSpec } from "./pack.js";
+import { findBlocks, neutralize } from "./blocks.js";
 import { CONTEXT_FILE, contextGaps, type ProjectContext } from "./context.js";
-import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
-import { hasPlaceholder, plainLine, withoutPlaceholders } from "./placeholder.js";
+import { headingKey, isDividerRow, linesToText, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
+import { hasPlaceholder, isUnknown, plainLine, withoutPlaceholders } from "./placeholder.js";
 import { FIELDS } from "./headings.js";
 import { findDrift, findGaps, findProblems, type Gap, type Problem } from "./problems.js";
-import { parseQuestions, type Question } from "./questions.js";
+import { collectAnswers, parseQuestions, type Question } from "./questions.js";
 import { decideScope, type Scope } from "./scope.js";
+import { TABLE } from "./requirements.js";
+import { blockField, comesFromQuestions } from "./template.js";
 import { closest, squash, words } from "./text.js";
 import { traceProject, type Trace } from "./trace.js";
 
@@ -30,6 +33,10 @@ export interface SectionAudit {
   required: boolean;
   /** For a missing section: a heading in the file that may be meant for it. */
   similar?: string;
+  /** True when the answer to an open question fills it through sync. */
+  fromQuestions: boolean;
+  /** True for a missing section that init can add, because it belongs to the project type. */
+  fromType: boolean;
 }
 
 export interface DocumentAudit {
@@ -71,12 +78,27 @@ const NOT_NEEDED = /^\W*(?:n\/a|not applicable|not needed)\b(?!\s*\?)/i;
 
 /** Finds the file for a template: "prd.md", "05-prd.md", or one of its aliases. */
 export function findDocument(template: TemplateSpec, files: Iterable<string>): string | null {
-  const names = [...files].sort();
-  for (const wanted of [template.file, ...template.aliases]) {
-    const match = names.find((name) => name.toLowerCase().replace(/^\d+[-_]/, "") === wanted.toLowerCase());
-    if (match) return match;
-  }
-  return null;
+  return findDocuments(template, files)[0] ?? null;
+}
+
+/** The same, but a repeatable template has many files, such as "decision-record-002-use-postgres.md". */
+export function findDocuments(template: TemplateSpec, files: Iterable<string>): string[] {
+  const names = [...files].sort().map((name) => ({ name, key: name.toLowerCase().replace(/^\d+[-_]/, "") }));
+  const wanted = [template.file, ...template.aliases].map((file) => file.toLowerCase());
+  const exact = wanted.flatMap((file) => names.filter(({ key }) => key === file));
+  if (!template.repeatable) return exact.slice(0, 1).map(({ name }) => name);
+  const others = names.filter(({ key }) => wanted.some((file) => key.startsWith(file.replace(/\.md$/, "-"))));
+  return [...exact, ...others].map(({ name }) => name);
+}
+
+/** Every document that counts for a type. A template without a file is there once, with null. */
+function listDocuments(templates: TemplateSpec[], files: Map<string, string>): { template: TemplateSpec; file: string | null }[] {
+  return templates.flatMap<{ template: TemplateSpec; file: string | null }>((template) => {
+    const found = findDocuments(template, files.keys());
+    if (!found.length) return [{ template, file: null }];
+    // Ten files called "Decision Record" say nothing, so each one goes by its own title.
+    return found.map((file) => ({ template: template.repeatable ? { ...template, title: neutralize(parseOutline(files.get(file)!).title || template.title) } : template, file }));
+  });
 }
 
 export function auditDocument(content: string, template: TemplateSpec, boilerplate: (string | string[])[] = []): SectionAudit[] {
@@ -85,7 +107,7 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const outline = parseOutline(content);
   // "N/A, internal tool" as the whole text is a decision about the whole document.
   const whole = outline.sections.length ? "" : stripComments(outline.preamble).map((line) => line.text).join("\n").trim();
-  if (NOT_NEEDED.test(whole) && !hasPlaceholder(whole)) return [{ title: outline.title ?? template.title, status: "done", fromContext: false, required: false }];
+  if (NOT_NEEDED.test(whole) && !hasPlaceholder(whole)) return [{ title: outline.title ?? template.title, status: "done", fromContext: false, fromQuestions: false, fromType: false, required: false }];
 
   const sections = outline.sections.filter((section) => !IGNORED_SECTIONS.has(headingKey(section.title)));
   // A document without any section is judged as a whole.
@@ -105,9 +127,12 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const audits = new Map<Section, SectionAudit>();
   const audit = (section: Section): SectionAudit => {
     const status = isOld && samplesOnly.has(section) ? "empty" : auditSection(section, known);
-    const block = status === "empty" ? section.lines.map((line) => /<!--\s*beforecode:([a-z-]+)/.exec(line.text)?.[1]).find(Boolean) : undefined;
-    const heading = block && contextHeading(block);
-    const result: SectionAudit = { title: section.title, status, fromContext: block !== undefined, required: false, ...(heading ? { contextHeading: heading } : {}) };
+    const blocks = status === "empty" ? findBlocks(linesToText(section.lines)) : [];
+    const block = blocks.find(({ name }) => !comesFromQuestions(name));
+    // An empty block belongs to a question that was settled somewhere else, so no answer will fill it.
+    const fromQuestions = blocks.some(({ name, body }) => comesFromQuestions(name) && body !== "" && isUnknown(body));
+    const heading = block && contextHeading(block.name);
+    const result: SectionAudit = { title: section.title, status, fromContext: block !== undefined, fromQuestions, fromType: false, required: false, ...(heading ? { contextHeading: heading } : {}) };
     audits.set(section, result);
     return result;
   };
@@ -122,15 +147,19 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
     for (const section of written.length ? written : found) section.required = true;
   }
   const free = [...audits.values()].filter((section) => !section.required).map((section) => section.title);
-  return [...audits.values(), ...missing.map((title): SectionAudit => {
+  // Another type asked for these sections, and nobody wrote anything into them.
+  const needed = new Set(template.required.flat().map(headingKey));
+  const unused = new Set(parseOutline(template.otherTypes ?? "").sections.map(({ title }) => headingKey(title)).filter((key) => !needed.has(key)));
+  const written = [...audits.values()].filter(({ title, status }) => status !== "empty" || !unused.has(headingKey(title)));
+  return [...written, ...missing.map((title): SectionAudit => {
     const similar = closest(title, free) ?? free.find((other) => ` ${headingKey(other)} `.includes(` ${headingKey(title)} `));
-    return { title, status: "missing", fromContext: false, required: true, ...(similar === undefined ? {} : { similar }) };
+    return { title, status: "missing", fromContext: false, fromQuestions: false, fromType: template.added?.includes(title) ?? false, required: true, ...(similar === undefined ? {} : { similar }) };
   })];
 }
 
 /** The block "out-of-scope" is filled from "Out of Scope for v1", and "features-table" from "MVP Features". */
 function contextHeading(block: string): string | undefined {
-  const key = block.replace(/-table$/, "").replace(/-./g, (part) => part[1]!.toUpperCase());
+  const key = blockField(block === TABLE ? "features" : block);
   return FIELDS.find((field) => field.key === key)?.title;
 }
 
@@ -173,7 +202,7 @@ interface KnownText {
 }
 
 function knownText(template: TemplateSpec, samples: string[]): KnownText {
-  const lines = [...template.content.split(/\r?\n/), ...samples];
+  const lines = [...template.content.split(/\r?\n/), ...(template.otherTypes ?? "").split(/\r?\n/), ...samples];
   return {
     lines: new Set(lines.map(comparable).filter(Boolean)),
     // "- Login: TBD" leaves "- Login:" behind when only the TBD is deleted. That is still a gap.
@@ -291,9 +320,8 @@ export interface AuditInput {
 export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [], below, path = (name) => name }: AuditInput): ProjectAudit {
   const spec = registry.type(type);
   const raw = new Map<DocumentAudit, number>();
-  for (const template of registry.templates.values()) {
+  for (const { template, file } of listDocuments(registry.templatesFor(spec.name), files)) {
     const required = spec.documents.includes(template.name);
-    const file = findDocument(template, files.keys());
     if (!file && !required) continue;
     const content = file ? files.get(file) ?? "" : "";
     const sections = file ? auditDocument(content, template, registry.boilerplate) : [];
@@ -319,12 +347,13 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
   }
   const score = percent(average(required.map((doc) => raw.get(doc)!)));
   const missing = required.filter((doc) => !doc.file).map((doc) => doc.template);
-  const questions = parseQuestions(files.get(questionsFile) ?? "", context);
+  const questionsText = files.get(questionsFile) ?? "";
+  const questions = parseQuestions(questionsText, context);
   const openQuestions = questions.filter((question) => !question.answered).length;
 
   const undecided = context ? [...extraGaps, ...contextGaps(context)] : [];
   const claimed = documents.flatMap(({ template, file }) => (file ? [{ template, file }] : []));
-  const drift = findDrift(claimed.map((doc) => doc.file), files, context);
+  const drift = findDrift(claimed.map((doc) => doc.file), files, context, collectAnswers(questionsText));
   const trace = traceProject(claimed, files, below);
   const scope = decideScope(trace, drift, context);
   const findings = { documents, trace, drift, scope, context, contextFile: files.get(CONTEXT_FILE) ?? "", path };

@@ -30,6 +30,12 @@ TBD
 
 TBD
 
+## Integrations
+
+<!-- The services come from the open questions. Below them, say for each one: what the product does while it is down, which limit you will hit first, and who owns the account. -->
+
+{{block:answer-integrations}}
+
 ## Reliability and Security
 
 - Login: TBD

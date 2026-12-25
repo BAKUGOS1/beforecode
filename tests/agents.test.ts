@@ -43,7 +43,8 @@ test("commands and the way agents work are printed when they are decided", () =>
   Sandbox.use(async (box) => {
     await start(box, "--ai", "Propose a diff and wait for approval");
     assert.doesNotMatch(await agentsOf(box), /### Commands/);
-    await box.edit(CONTEXT, "## Commands\n\n- TBD", "## How to run\n\n- `npm install`\n- `npm test`");
+    await box.edit(CONTEXT, "## Commands", "## How to run");
+    await box.edit(CONTEXT, "- TBD\n\n## BeforeCode Rule", "- `npm install`\n- `npm test`\n\n## BeforeCode Rule");
     assert.deepEqual(parseContextDocument(await box.read(CONTEXT)).commands, ["`npm install`", "`npm test`"]);
     await box.ok("sync");
     const agents = await box.read("AGENTS.md");

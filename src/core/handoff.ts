@@ -3,6 +3,7 @@ import { formatList, formatText, type ProjectContext } from "./context.js";
 import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings, parseHeading, scanLines } from "./markdown.js";
+import type { Question } from "./questions.js";
 import { isSettledPriority, textKey, type Requirement } from "./requirements.js";
 import { squash } from "./text.js";
 
@@ -108,9 +109,15 @@ function decisions({ audit }: HandoffInput): string[] {
   const answered = audit.questions.filter((question) => question.answer);
   const unwritten = audit.questions.filter((question) => question.answered && !question.answer && !question.inContext);
   return [
-    ...(answered.length ? ["### Decisions", answered.map(({ text, answer }) => `- ${neutralize(text)} **${neutralize(answer!)}**`).join("\n")] : []),
+    ...(answered.length ? ["### Decisions", answered.map(decision).join("\n").trimEnd()] : []),
     ...(unwritten.length ? ["### Settled, but the answer is not written here", `Look in the documents or ask.\n\n${unwritten.map(({ text }) => `- ${neutralize(text)}`).join("\n")}`] : [])
   ];
+}
+
+/** A list or a table stands below its question, because on one line nobody can tell its items apart. */
+function decision({ text, answer, formatted }: Question): string {
+  if (!formatted?.includes("\n")) return `- ${neutralize(text)} **${neutralize(answer!)}**`;
+  return `- ${neutralize(text)}\n\n${demoteHeadings(formatted, 4).replace(/^(?=.)/gm, "  ")}\n`;
 }
 
 function readingOrder(input: HandoffInput): string {

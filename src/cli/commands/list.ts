@@ -21,11 +21,11 @@ export const list: Command = {
     if (shows("types")) {
       const types = [...registry.types.values()];
       text.push("Project types:", ...types.map((type) => `- ${type.name}: ${type.label}${type.bestFor ? ` (${type.bestFor})` : ""}`), "");
-      data.types = types;
+      data.types = types.map((type) => ({ ...type, sections: type.sections.map(({ template, file }) => ({ template, file })) }));
     }
     if (shows("templates")) {
       const templates = [...registry.templates.values()].sort((a, b) => a.name.localeCompare(b.name));
-      text.push("Templates:", ...templates.map((template) => `- ${template.name}: ${template.title}`), "");
+      text.push("Templates:", ...templates.map((template) => `- ${template.name}: ${template.title}${template.repeatable ? " (one for each decision or topic)" : ""}`), "");
       data.templates = templates.map(({ content: _content, ...template }) => template);
     }
     if (shows("packs")) {

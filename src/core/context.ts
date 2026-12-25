@@ -14,7 +14,7 @@ import {
   type Section
 } from "./markdown.js";
 import { appendText, neutralize } from "./blocks.js";
-import { FIELDS, findField, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
+import { FIELDS, findField, findQuestion, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
 import { isDecided, isUnknown, startsUndecided } from "./placeholder.js";
 import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
@@ -29,6 +29,7 @@ export interface ProjectContext {
   idea: string;
   problem: string;
   users: string[];
+  goals: string[];
   features: string[];
   outOfScope: string[];
   tech: string[];
@@ -52,6 +53,10 @@ export interface ParsedContext {
 export interface ParsedIdea extends ParsedContext {
   /** The fields that were filled, and the heading or label each one came from. */
   understood: { field: string; heading: string }[];
+  /** Text that answers an open question, by the id of the question. */
+  answers: Map<string, string>;
+  /** The sections that each answer was made from, as they were written. */
+  answerSections: Map<string, string>;
 }
 
 export function emptyContext(): ProjectContext {
@@ -61,6 +66,7 @@ export function emptyContext(): ProjectContext {
     idea: "",
     problem: "",
     users: [],
+    goals: [],
     features: [],
     outOfScope: [],
     tech: [],
@@ -122,6 +128,7 @@ export const SENTENCE = /[.!?।](?:\s|$)/;
  * Text around the list is returned as `rest`, so the caller can keep it.
  */
 export function parseListSection(lines: Line[], kind: ListField): { items: string[]; rest: string } {
+  if (kind === "commands") return parseCommands(lines);
   const text = lines.filter((line) => !line.code);
   const rest: string[] = lines.filter((line) => line.code).map((line) => line.text);
   const result = (items: string[]) => ({ items: cleanList(items), rest: rest.join("\n").trim() });
@@ -177,16 +184,41 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
   return result(paragraphs.flatMap((paragraph) => (SENTENCE.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
-const COLUMN_NAMES: Record<ListField, RegExp> = {
+/** "$ npm test", "> npm test" or "PS C:\\app> npm test". With the sign in front, a shell would write into a file named npm. */
+const PROMPT = /^(`?)(?:\$\s+|PS [^>]*>\s*|[A-Za-z]:\\[^>\s]*>\s*|(?:PS)?>\s*)/;
+
+/** Commands are read line by line, also in a code block. Their commas and full stops belong to them. */
+function parseCommands(lines: Line[]): { items: string[]; rest: string } {
+  const items: string[] = [];
+  const rest: string[] = [];
+  let comment = "";
+  for (const line of lines) {
+    const text = line.text.trim().replace(PROMPT, "$1");
+    const last = items.at(-1);
+    if (!text || (line.code && /^(?:`{3,}|~{3,})/.test(text))) continue;
+    if (line.code && last?.endsWith("\\")) items[items.length - 1] = `${last.slice(0, -1).trim()} ${text}`;
+    // "# install" above a command stays with it, so no word gets lost.
+    else if (line.code && text.startsWith("#")) comment += ` ${text}`;
+    else if (line.code) {
+      items.push(text + comment);
+      comment = "";
+    } else if (parseHeading(line) || RULE.test(text) || splitRow(text)) rest.push(line.text);
+    else if (last !== undefined && /^\s/.test(line.text) && !BULLET.test(line.text)) items[items.length - 1] = `${last} ${text}`;
+    else items.push((BULLET.exec(text)?.[2] ?? text).replace(PROMPT, "$1"));
+  }
+  return { items: cleanList(comment ? [...items, comment] : items), rest: rest.join("\n") };
+}
+
+const COLUMN_NAMES: Record<Exclude<ListField, "commands">, RegExp> = {
   users: /^(?:target )?(?:users?|roles?|personas?|audience)$/,
+  goals: /^(?:goals?|objectives?)$/,
   features: /^(?:mvp )?(?:features?|requirements?)$/,
   outOfScope: /^(?:out of scope|excluded|features?|requirements?)$/,
-  tech: /^(?:tech|technology|technologies|tools?|choice|stack)$/,
-  commands: /^commands?$/
+  tech: /^(?:tech|technology|technologies|tools?|choice|stack)$/
 };
 
 /** The column of a table that holds the list: by its own name first, then the first one with real text. */
-function listColumn(columns: string[], kind: ListField): number {
+function listColumn(columns: string[], kind: keyof typeof COLUMN_NAMES): number {
   const keys = columns.map(headingKey);
   const named = [COLUMN_NAMES[kind], /^(?:names?|items?|titles?)$/].map((pattern) => keys.findIndex((key) => pattern.test(key))).find((index) => index !== -1);
   return named ?? Math.max(0, keys.findIndex((key) => !/^(?:id|no|nr|priority|status|phase|layer|area|)$/.test(key)));
@@ -274,7 +306,7 @@ function assign(context: ProjectContext, field: Field, lines: Line[], read: (tex
   const { now, later } = key === "features" ? splitLater(source) : { now: source, later: [] };
   const { items, rest } = parseListSection(now, key);
   // "Not in v1" below the features may have filled a part of this list already.
-  context[key] = mergeLists(items, context[key]);
+  context[key] = key === "commands" ? mergeLists(context[key], items) : mergeLists(items, context[key]);
   const left = rest ? [{ heading: "", text: rest }] : [];
   for (const group of later) {
     const { only, excluded } = postponed(group.title)!;
@@ -301,17 +333,49 @@ function isVersionNote({ title, lines }: Section): boolean {
   return /\bmvp\b/i.test(title) && !lines.some((line) => BULLET.test(line.text)) && parseListSection(lines, "features").items.length < 2;
 }
 
-/** Picks one section for each field: the closest name wins, then the first one. */
+/** What people type to install, run, test and build a project. A bare tool name is not enough: "docker containers" is prose. */
+const COMMAND = [
+  "(?:npm|pnpm|yarn|bun) (?:ci|i|install|test|t|start|dev|build|lint|run [\\w:.-]+)",
+  "npx (?:playwright test|cypress run|vitest(?: run)?|jest|eslint|prettier|tsc|prisma (?:generate|migrate|db))",
+  "deno (?:run|test|task [\\w:.-]+)",
+  "(?:docker|podman) (?:build|run|compose (?:up|build|run))|docker-compose (?:up|build|run)",
+  "(?:cargo|go|dotnet|flutter|swift) (?:build|run|test|vet|clippy|restore|analyze|pub get)",
+  "(?:pip3?|poetry|uv|composer|bundle) (?:install|sync|test|(?:run|exec|pip) [\\w:.-]+)",
+  "python3? (?:-m [\\w.]+|[\\w./\\\\-]+\\.py)|node [\\w./\\\\-]+\\.[cm]?[jt]s|pytest|tox",
+  "(?:mvn|gradle|\\.[\\\\/]gradlew) [\\w:.-]+|(?:make|rake) [a-z][\\w:-]*",
+  "(?:bash |sh )?(?:\\.{1,2}/)?[\\w./-]+\\.sh"
+].join("|");
+const NAMED = "(?:[\\p{L}\\p{N} ]{1,20}: *|[Rr]un )?";
+/** A line that starts with a command, or that shows one as code. */
+const HAS_COMMAND = new RegExp(`(?:^${NAMED}|\`)(?:${COMMAND})(?![\\w-])`, "u");
+/** Nothing but a command. Its options and paths hold a sign or a digit, and plain words after it explain something. */
+const IS_COMMAND = new RegExp(`^${NAMED}\`?(?:${COMMAND})(?: (?=[^\\s\`]*[^\\s\`\\p{L}])[^\\s\`]+)*\`?(?: #.*)?$`, "u");
+
+/**
+ * "Setup" can hold commands, but also "two cameras above the counter". The "Commands" of a command line
+ * tool or a chat bot are its features, so below that heading every line must be a command of the project.
+ */
+function holdsCommands(section: Section, isExact: boolean): boolean {
+  const { items, rest } = parseCommands(section.lines);
+  return isExact ? !rest && items.every((item) => item.split(/ (?:&&|;) /).every((part) => IS_COMMAND.test(part))) : items.some((item) => HAS_COMMAND.test(item));
+}
+
+/** Picks one section for each field: the closest name wins, then the first one. Commands can stand below "Setup" and "Tests". */
 function chooseSections(sections: Section[]): Map<Section, Field> {
+  const commands: [Section, Field][] = [];
   const best = new Map<Field, { section: Section; rank: number }>();
   for (const section of sections) {
     const match = findField(section.title);
     if (!match) continue;
+    if (match.field.key === "commands") {
+      if (match.rank === 0 || holdsCommands(section, false)) commands.push([section, match.field]);
+      continue;
+    }
     // The official heading always wins. After it, a list of features comes before a note.
     const rank = match.rank && isVersionNote(section) ? match.rank + 100 : match.rank;
     if (rank < (best.get(match.field)?.rank ?? Infinity)) best.set(match.field, { section, rank });
   }
-  return new Map([...best].map(([field, { section }]) => [section, field]));
+  return new Map([...[...best].map(([field, { section }]) => [section, field] as const), ...commands]);
 }
 
 const RULE_TITLE = "BeforeCode Rule";
@@ -348,9 +412,11 @@ function hasIntro(lines: Line[]): boolean {
   return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:[<>]|!\[|\[!\[)/.test(line.text) && !RULE.test(line.text));
 }
 
-/** "## Name" with several names below it is a list of ideas, not the name. */
-function isOneValue(section: Section): boolean {
-  const key = findField(section.title)?.field.key;
+/** "## Name" with several names below it is a list of ideas. */
+function fitsField(section: Section): boolean {
+  const match = findField(section.title);
+  const key = match?.field.key;
+  if (key === "commands") return holdsCommands(section, match!.rank === 0);
   return (key !== "projectName" && key !== "projectType") || section.lines.filter((line) => line.text.trim()).length === 1;
 }
 
@@ -411,7 +477,9 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
   const rest = lines.slice(0, index);
   while (index < lines.length) {
     const label = readLabel(lines[index]!);
-    const end = label && namesPart(label.title) ? labelEnd(lines, index + 1, label) : null;
+    // "- Security: locks the door" can be one item of a list, so a question needs a label of its own.
+    const isKnown = label !== null && (namesPart(label.title) || (!label.bullet && findQuestion(label.title) !== undefined));
+    const end = isKnown ? labelEnd(lines, index + 1, label) : null;
     if (!label || end === null) {
       rest.push(lines[index]!);
       index += 1;
@@ -429,6 +497,11 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
   return { sections, rest };
 }
 
+/** Nothing but "TBD" or "- TBD". */
+function isBare(lines: Line[]): boolean {
+  return lines.every((line) => isUnknown(BULLET.exec(line.text)?.[2] ?? line.text));
+}
+
 /**
  * Writes a value into an undecided section of the context file. A bare TBD is replaced.
  * Anything else the person noted there stays below the value. Returns null when the value would not be read back.
@@ -438,16 +511,15 @@ export function setContextField(markdown: string, key: TextField | ListField, va
   const { title, preamble, sections } = parseOutline(markdown);
   const section = [...chooseSections(sections)].find(([, item]) => item === field)?.[0];
   const eol = detectEol(markdown);
-  const text = (Array.isArray(value) ? formatList(value) : formatText(value)).replaceAll("\n", eol);
+  const text = formatValue(value).replaceAll("\n", eol);
   let content: string;
   if (section) {
     const above = sections.slice(0, sections.indexOf(section)).reduce((count, item) => count + 1 + item.lines.length, preamble.length + (title === null ? 0 : 1));
     const lines = splitRaw(markdown);
     const start = above + 1;
     const own = stripComments(section.lines);
-    const isBare = own.every((line) => isUnknown(BULLET.exec(line.text)?.[2] ?? line.text));
     // A line that also holds a comment is not only a TBD, so it stays.
-    const bare = isBare ? own.flatMap((line, index) => (line.text.trim() && line.text === section.lines[index]!.text ? [start + index] : [])) : [];
+    const bare = isBare(own) ? own.flatMap((line, index) => (line.text.trim() && line.text === section.lines[index]!.text ? [start + index] : [])) : [];
     if (bare.length) {
       bare.forEach((index, position) => (lines[index] = position ? { text: "", end: "" } : { text, end: lines[index]!.end }));
     } else {
@@ -471,6 +543,24 @@ export function parseIdeaDocument(markdown: string): ProjectContext {
   return parseIdeaDetails(markdown).context;
 }
 
+interface AnswerPart {
+  heading: string;
+  text: string;
+}
+
+/** An answer is indented below its question, and a heading, a code block or a line of dashes would end it there. */
+function fitsAnswer(lines: Line[]): boolean {
+  return lines.every((line) => !line.code && !parseHeading(line) && !RULE.test(line.text));
+}
+
+/** "Performance" and "Security" answer the same question, so each part keeps its name. */
+function joinAnswer(parts: AnswerPart[]): string {
+  if (parts.length === 1) return parts[0]!.text;
+  return parts
+    .map(({ heading, text }) => (text.includes("\n") ? `- ${heading}:\n${text.replace(/^(?=.)/gm, "  ")}` : `- ${heading}: ${BULLET.exec(text)?.[2] ?? text}`))
+    .join("\n");
+}
+
 /** The same, and also which headings were understood and which text only stays in the idea. */
 export function parseIdeaDetails(markdown: string): ParsedIdea {
   const outline = parseOutline(markdown);
@@ -490,9 +580,11 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   const context = emptyContext();
   const notUsed: NotUsed[] = [];
   const understood: ParsedIdea["understood"] = [];
+  const answers = new Map<string, AnswerPart[]>();
   const rest: string[] = [];
+  const asWritten = (heading: string, text: string) => `## ${heading}\n\n${text}`.trim();
   const keep = (section: Section, text: string) => {
-    if (section.title || text) rest.push(`## ${section.title}\n\n${text}`.trim());
+    if (section.title || text) rest.push(asWritten(section.title, text));
   };
 
   const generic = /^(?:my |the |an? )?(?:project |app |product )?(?:idea|context|brief|notes?|plan|overview|summary|description)s?$/i;
@@ -504,11 +596,12 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   if (intro) rest.push(intro);
 
   // An empty "Features" heading must not hide the "Must have" list below it.
-  const chosen = chooseSections(sections.filter((section) => !isUnknown(linesToText(section.lines)) && isOneValue(section)));
+  const chosen = chooseSections(sections.filter((section) => !isUnknown(linesToText(section.lines)) && fitsField(section)));
   for (const section of sections) {
     const text = linesToText(section.lines);
     const known = findField(section.title)?.field;
-    if (known && isUnknown(text)) continue;
+    const question = known ? undefined : findQuestion(section.title);
+    if ((known || question) && isBare(section.lines)) continue;
     const field = chosen.get(section);
     if (known?.key === "idea") rest.push(text);
     else if (field) {
@@ -516,6 +609,11 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
       if (left.length) keep(section, left.map((part) => (part.heading ? `### ${part.heading}\n\n${part.text}` : part.text)).join("\n\n"));
       notUsed.push(...report(section.title, left));
       if (isSettled(context[field.key])) understood.push({ field: field.title, heading: section.title });
+    } else if (question && fitsAnswer(section.lines)) {
+      const parts = answers.get(question.id) ?? [];
+      parts.push({ heading: section.title, text });
+      answers.set(question.id, parts);
+      if (isDecided(text)) understood.push({ field: question.title, heading: section.title });
     } else {
       keep(section, text);
       if (text) notUsed.push({ section: section.title, text });
@@ -523,7 +621,14 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   }
 
   context.idea = rest.join("\n\n").trim() || (title ?? "");
-  return { context, notUsed, understood };
+  const eachAnswer = (write: (parts: AnswerPart[]) => string) => new Map([...answers].map(([id, parts]) => [id, write(parts)]));
+  return {
+    context,
+    notUsed,
+    understood,
+    answers: eachAnswer(joinAnswer),
+    answerSections: eachAnswer((parts) => parts.map(({ heading, text }) => asWritten(heading, text)).join("\n\n"))
+  };
 }
 
 /** Values in `override` win; empty ones leave the base as it is. */
@@ -544,6 +649,10 @@ export function formatList(items: string[]): string {
   return items.length ? items.map((item) => `- ${neutralize(squash(item))}`).join("\n") : `- ${UNKNOWN}`;
 }
 
+export function formatValue(value: string | string[]): string {
+  return Array.isArray(value) ? formatList(value) : formatText(value);
+}
+
 /** Turns the output of neutralize() back into what the person wrote. */
 export function restore(text: string): string {
   return text.replaceAll("&lt;!--", "<!--").replaceAll("--&gt;", "-->");
@@ -551,10 +660,7 @@ export function restore(text: string): string {
 
 /** One heading with its value for each field. parseIdeaDocument() reads it back. */
 export function renderFields(context: ProjectContext): string {
-  return FIELDS.map(({ key, title }) => {
-    const value = context[key];
-    return `## ${title}\n\n${Array.isArray(value) ? formatList(value) : formatText(value)}`;
-  }).join("\n\n");
+  return FIELDS.map(({ key, title, hint }) => `## ${title}\n\n${hint ? `<!-- ${hint} -->\n\n` : ""}${formatValue(context[key])}`).join("\n\n");
 }
 
 export function renderContextDocument(context: ProjectContext): string {

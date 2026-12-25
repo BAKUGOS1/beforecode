@@ -144,6 +144,7 @@ Edit `docs/00-project-context.md`, then run `npx beforecode sync`. The new value
 | `beforecode sync` | Carry changes of the context into the other documents |
 | `beforecode doctor` | Show exactly what is left to do |
 | `beforecode check` | List the required documents and how complete each one is |
+| `beforecode trace` | Show which tests and tasks name each requirement |
 | `beforecode score` | Show readiness by area |
 | `beforecode handoff` | Write `AGENTS.md` and `ai-handoff.md` with the facts of the project |
 | `beforecode init --type <type>` | Create the documents without an interview, or only the missing ones |

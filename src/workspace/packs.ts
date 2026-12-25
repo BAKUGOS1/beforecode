@@ -16,14 +16,14 @@ export async function loadPack(folder: string, label = folder): Promise<Pack> {
     throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json is not valid JSON.`);
   }
   const manifest = parseManifest(data, `${label}/pack.json`);
-  const templates = await Promise.all(
-    manifest.templates.map(async (template) => {
-      const content = await readOptional(join(folder, template.file));
-      if (content === null) throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json names ${template.file}, but that file does not exist.`);
-      return { ...template, content };
-    })
-  );
-  return { ...manifest, templates };
+  const withContent = async <T extends { file: string }>(item: T): Promise<T & { content: string }> => {
+    const content = await readOptional(join(folder, item.file));
+    if (content === null) throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json names ${item.file}, but that file does not exist.`);
+    return { ...item, content };
+  };
+  const templates = await Promise.all(manifest.templates.map(withContent));
+  const types = await Promise.all(manifest.types.map(async (type) => ({ ...type, sections: await Promise.all(type.sections.map(withContent)) })));
+  return { ...manifest, templates, types };
 }
 
 /** "./packs/health" is a folder. "beforecode-pack-health" is an installed npm package. */

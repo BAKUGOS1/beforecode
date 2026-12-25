@@ -301,7 +301,7 @@ test("a file in the place of a folder is found before anything is asked or promi
 
 test("the interview uses files as they are at its end, and never loses the answers", () =>
   Sandbox.use(async (box) => {
-    const answers = ["Demo", "Bills, shared <b>fairly</b>", "friends, family", "", "saas", "login, reports (daily, weekly)", "", "", "yes", "May"];
+    const answers = ["Demo", "Bills, shared <b>fairly</b>", "friends, family", "", "fair bills", "saas", "login, reports (daily, weekly)", "", "", "yes", "May"];
     const failed = await interview(box.cwd, answers, () => box.write("docs", "in the way"), "start");
     assert.equal(failed.code, 1);
     assert.match(failed.err, /a folder was expected/);

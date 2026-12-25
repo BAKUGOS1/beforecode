@@ -1,6 +1,7 @@
-import type { DocumentAudit } from "./audit.js";
+import type { DocumentAudit, SectionAudit } from "./audit.js";
 import { CONTEXT_FILE, parseContextDetails, type NotUsed, type ProjectContext } from "./context.js";
 import { isUnknown, plainLine } from "./placeholder.js";
+import { QUESTIONS_FILE, type Answers } from "./questions.js";
 import { isMust, textKey, type Requirement } from "./requirements.js";
 import type { Scope } from "./scope.js";
 import { syncDocument, type RequirementConflict, type Reworded } from "./template.js";
@@ -44,11 +45,11 @@ export interface Findings {
   path: (name: string) => string;
 }
 
-export function findDrift(names: string[], files: Map<string, string>, context: ProjectContext | null): Drift {
+export function findDrift(names: string[], files: Map<string, string>, context: ProjectContext | null, answers: Answers): Drift {
   const drift: Drift = { outdated: [], conflicts: [], reworded: [] };
   if (!context) return drift;
   for (const file of names) {
-    const { updated, conflicts, reworded } = syncDocument(files.get(file) ?? "", context);
+    const { updated, conflicts, reworded } = syncDocument(files.get(file) ?? "", context, answers);
     if (updated.length) drift.outdated.push(file);
     drift.conflicts.push(...conflicts.map((conflict) => ({ ...conflict, file })));
     if (reworded) drift.reworded.push({ ...reworded, file });
@@ -91,19 +92,28 @@ export function findProblems({ documents, trace, drift, scope, context, path }: 
   }
 
   const empty = documents.flatMap(({ file, required, sections }) =>
-    required && file ? sections.filter((section) => section.required && (section.status === "empty" || section.status === "missing")).map(({ title, contextHeading }) => ({ title, file, source: context ? contextHeading : undefined })) : []);
+    required && file ? sections.filter((section) => section.required && (section.status === "empty" || section.status === "missing")).map((section) => ({ title: section.title, file, ...howToFill(section, path(file), context !== null, path) })) : []);
   // One empty heading in the context can leave a section empty in several documents. It is one thing to fix.
-  for (const sections of groupBy(empty, ({ file, source }) => (source ? `context: ${source}` : file)).values()) {
-    const { file, source, title } = sections[0]!;
-    const files = [...new Set(sections.map((section) => path(section.file)))];
-    problems.push({
-      kind: "empty-section",
-      message: `nothing is written about ${[...new Set(sections.map((section) => section.title))].join(", ")} in ${files.join(" and ")}`,
-      file: source ? contextPath : path(file),
-      fix: source ? `Fill in "${source}" in ${contextPath}, or write N/A there. Then run beforecode sync.` : `Fill in ${title} in ${path(file)}, or write N/A there.`
-    });
+  for (const sections of groupBy(empty, ({ where, fix }) => fix ?? where).values()) {
+    const { where, fix } = sections[0]!;
+    const titles = [...new Set(sections.map((section) => section.title))].join(", ");
+    const files = [...new Set(sections.map((section) => path(section.file)))].join(" and ");
+    problems.push({ kind: "empty-section", message: `nothing is written about ${titles} in ${files}`, file: where, fix: fix ?? `Fill in ${titles} in ${where}, or write N/A there.` });
   }
   return problems;
+}
+
+/** Where the text of an empty section comes from. Without a `fix`, the person writes it into the document itself. */
+function howToFill({ contextHeading, fromQuestions, fromType }: SectionAudit, file: string, hasContext: boolean, path: (name: string) => string): { where: string; fix?: string } {
+  if (contextHeading && hasContext) {
+    const where = path(CONTEXT_FILE);
+    return { where, fix: `Fill in "${contextHeading}" in ${where}, or write N/A there. Then run beforecode sync.` };
+  }
+  if (fromQuestions) {
+    const where = path(QUESTIONS_FILE);
+    return { where, fix: `Answer the open questions in ${where}, then run beforecode sync.` };
+  }
+  return fromType && hasContext ? { where: file, fix: "Run beforecode init to add what this project type asks for." } : { where: file };
 }
 
 export function findGaps({ documents, trace, drift, scope, context, contextFile, path }: Findings): Gap[] {

@@ -1,6 +1,9 @@
 import { BeforeCodeError } from "../errors.js";
 import { closest } from "./text.js";
-import { headingKey, parseOutline } from "./markdown.js";
+import { headingKey, linesToText, parseOutline } from "./markdown.js";
+import { QUESTIONS, type TypeQuestion } from "./questions.js";
+import { TABLE } from "./requirements.js";
+import { BLOCK_FIELDS } from "./template.js";
 
 export const PACK_SCHEMA = 1;
 
@@ -13,8 +16,21 @@ export interface TemplateSpec {
   aliases: string[];
   /** Sections the document must have. Each entry lists the accepted headings. */
   required: string[][];
+  /** A project can have many of these, such as one record for each decision. */
+  repeatable: boolean;
   content: string;
+  /** The sections in the content that come from the project type. */
+  added?: string[];
+  /** What other project types add to this template. After a change of type it can still be in a document. */
+  otherTypes?: string;
   pack: string;
+}
+
+/** Sections that a project type adds to the end of a template. All of them are required. */
+export interface AddedSections {
+  template: string;
+  file: string;
+  content: string;
 }
 
 export interface TypeSpec {
@@ -23,6 +39,8 @@ export interface TypeSpec {
   bestFor: string;
   documents: string[];
   keywords: string[];
+  sections: AddedSections[];
+  questions: TypeQuestion[];
   pack: string;
 }
 
@@ -40,7 +58,10 @@ export interface Pack {
 }
 
 /** A pack before its Markdown files are read. */
-export type PackManifest = Omit<Pack, "templates"> & { templates: Omit<TemplateSpec, "content">[] };
+export type PackManifest = Omit<Pack, "templates" | "types"> & {
+  templates: Omit<TemplateSpec, "content">[];
+  types: (Omit<TypeSpec, "sections"> & { sections: Omit<AddedSections, "content">[] })[];
+};
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
@@ -53,9 +74,7 @@ export function isPortableName(name: string): boolean {
 }
 
 export const TEMPLATE_VARIABLES = ["projectName", "projectType"];
-export const TEMPLATE_BLOCKS = [
-  "idea", "problem", "users", "features", "features-table", "out-of-scope", "tech", "ai-mode", "deadline"
-];
+export const TEMPLATE_BLOCKS = [...BLOCK_FIELDS.keys(), TABLE, ...QUESTIONS.map(({ id }) => `answer-${id}`)];
 
 /** Checks pack.json by hand, so a pack author gets one clear list of mistakes. */
 export function parseManifest(input: unknown, source: string): PackManifest {
@@ -94,6 +113,11 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     });
   };
 
+  const checkFile = (file: string, path: string): void => {
+    if (!FILE.test(file)) problems.push(`"${path}": "${file}" must be a plain .md file name`);
+    else if (!isPortableName(file)) problems.push(`"${path}": "${file}" is a name that Windows keeps for itself`);
+  };
+
   const name = text(root.name, "name");
   const files = new Map<string, string>();
   const templates = entries(root.templates, "templates").map(([key, spec]) => {
@@ -101,8 +125,7 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     const file = text(spec.file, `${path}.file`, `${key}.md`);
     const aliases = list(spec.aliases, `${path}.aliases`);
     for (const candidate of [file, ...aliases]) {
-      if (candidate && !FILE.test(candidate)) problems.push(`"${path}": "${candidate}" must be a plain .md file name`);
-      else if (candidate && !isPortableName(candidate)) problems.push(`"${path}": "${candidate}" is a name that Windows keeps for itself`);
+      if (candidate) checkFile(candidate, path);
       const owner = files.get(candidate.toLowerCase());
       if (owner && owner !== key) problems.push(`"${path}": "${candidate}" is already used by "${owner}"`);
       files.set(candidate.toLowerCase(), key);
@@ -110,6 +133,7 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     const required = Array.isArray(spec.required)
       ? spec.required.map((item, index) => (typeof item === "string" ? [item] : list(item, `${path}.required[${index}]`)))
       : (spec.required === undefined ? [] : list(spec.required, `${path}.required`).map((item) => [item]));
+    if (spec.repeatable !== undefined && typeof spec.repeatable !== "boolean") problems.push(`"${path}.repeatable" must be true or false`);
     return {
       name: key,
       file,
@@ -117,9 +141,36 @@ export function parseManifest(input: unknown, source: string): PackManifest {
       category: text(spec.category, `${path}.category`, "other"),
       aliases,
       required: required.filter((group) => group.length > 0),
+      repeatable: spec.repeatable === true,
       pack: name
     };
   });
+  const addedSections = (value: unknown, path: string): { template: string; file: string }[] => {
+    if (value === undefined) return [];
+    if (!isRecord(value) || !Object.values(value).every((file) => typeof file === "string")) {
+      problems.push(`"${path}" must be an object with a .md file for each template`);
+      return [];
+    }
+    return Object.entries(value as Record<string, string>).map(([template, file]) => {
+      checkFile(file, path);
+      return { template, file };
+    });
+  };
+  // One id is one question, or an answer could reach the wrong document.
+  const ids = new Set(QUESTIONS.map(({ id }) => id));
+  const addedQuestions = (value: unknown, path: string): TypeQuestion[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) problems.push(`"${path}" must be a list`);
+    return (Array.isArray(value) ? value : []).map((item, index) => {
+      const spec = isRecord(item) ? item : {};
+      const at = `${path}[${index}]`;
+      const id = text(spec.id, `${at}.id`);
+      if (id && !NAME.test(id)) problems.push(`"${at}.id" uses small letters, digits and hyphens`);
+      if (ids.has(id)) problems.push(`"${at}": the question id "${id}" is used twice, or BeforeCode has it already`);
+      if (id) ids.add(id);
+      return { id, group: text(spec.group, `${at}.group`), text: text(spec.text, `${at}.text`) };
+    });
+  };
   const types = entries(root.types, "types").map(([key, spec]) => {
     const documents = [...new Set(list(spec.documents, `types.${key}.documents`))];
     if (!documents.length) problems.push(`"types.${key}.documents" must name at least one template`);
@@ -129,6 +180,8 @@ export function parseManifest(input: unknown, source: string): PackManifest {
       bestFor: text(spec.bestFor, `types.${key}.bestFor`, ""),
       documents,
       keywords: list(spec.keywords, `types.${key}.keywords`),
+      sections: addedSections(spec.sections, `types.${key}.sections`),
+      questions: addedQuestions(spec.questions, `types.${key}.questions`),
       pack: name
     };
   });
@@ -149,23 +202,46 @@ export function parseManifest(input: unknown, source: string): PackManifest {
   };
 }
 
-/** Mistakes inside the Markdown files of a pack. */
-export function lintTemplates(pack: Pack): string[] {
+function headingKeys(markdown: string): Set<string> {
+  return new Set(parseOutline(markdown).sections.map((section) => headingKey(section.title)));
+}
+
+/** Mistakes inside the Markdown files of a pack. `known` holds templates of other packs that its types add sections to. */
+export function lintTemplates(pack: Pack, known: ReadonlyMap<string, TemplateSpec> = new Map()): string[] {
   const problems: string[] = [];
+  const blocks = [...TEMPLATE_BLOCKS, ...pack.types.flatMap((type) => type.questions.map(({ id }) => `answer-${id}`))];
+  const lintPlaceholders = ({ file, content }: { file: string; content: string }): void => {
+    for (const match of content.matchAll(/\{\{\s*(block:)?([^{}]*?)\s*\}\}/g)) {
+      const names = match[1] ? blocks : TEMPLATE_VARIABLES;
+      if (!names.includes(match[2]!)) problems.push(`${file}: unknown placeholder ${match[0]}`);
+    }
+    for (const line of content.split("\n")) {
+      if (/\{\{\s*block:/.test(line) && !/^\s*\{\{\s*block:[a-z0-9-]+\s*\}\}\s*$/.test(line)) {
+        problems.push(`${file}: a block placeholder must be alone on its line`);
+      }
+    }
+  };
   for (const template of pack.templates) {
-    const headings = new Set(parseOutline(template.content).sections.map((section) => headingKey(section.title)));
+    const headings = headingKeys(template.content);
     for (const group of template.required) {
       if (!group.some((title) => headings.has(headingKey(title)))) {
         problems.push(`${template.file}: required section "${group[0]}" is not in the template`);
       }
     }
-    for (const match of template.content.matchAll(/\{\{\s*(block:)?([^{}]*?)\s*\}\}/g)) {
-      const known = match[1] ? TEMPLATE_BLOCKS : TEMPLATE_VARIABLES;
-      if (!known.includes(match[2]!)) problems.push(`${template.file}: unknown placeholder ${match[0]}`);
-    }
-    for (const line of template.content.split("\n")) {
-      if (/\{\{\s*block:/.test(line) && !/^\s*\{\{\s*block:[a-z-]+\s*\}\}\s*$/.test(line)) {
-        problems.push(`${template.file}: a block placeholder must be alone on its line`);
+    lintPlaceholders(template);
+  }
+  for (const type of pack.types) {
+    for (const added of type.sections) {
+      lintPlaceholders(added);
+      const { preamble, sections } = parseOutline(added.content);
+      if (!sections.length || linesToText(preamble) || sections.some((section) => section.level !== 2)) {
+        problems.push(`${added.file}: write only sections that start with "## "`);
+      }
+      if (!type.documents.includes(added.template)) problems.push(`${added.file}: type "${type.name}" does not use the template "${added.template}"`);
+      const template = pack.templates.find((item) => item.name === added.template) ?? known.get(added.template);
+      const taken = headingKeys(template?.content ?? "");
+      for (const { title } of sections) {
+        if (taken.has(headingKey(title))) problems.push(`${added.file}: "${title}" is already in ${template!.file}`);
       }
     }
   }
@@ -187,7 +263,7 @@ export class Registry {
       for (const type of pack.types) this.types.set(type.name, type);
     }
     for (const type of this.types.values()) {
-      const missing = type.documents.filter((name) => !this.templates.has(name));
+      const missing = [...type.documents, ...type.sections.map(({ template }) => template)].filter((name) => !this.templates.has(name));
       if (missing.length) {
         throw new BeforeCodeError("PACK_INVALID", `Project type "${type.name}" in pack "${type.pack}" uses unknown templates: ${missing.join(", ")}.`);
       }
@@ -211,6 +287,26 @@ export class Registry {
     const template = this.templates.get(name);
     if (template) return template;
     throw unknownName("template", name, this.templates.keys(), "Run beforecode list templates to see them all.");
+  }
+
+  /** A template as a project type sees it. This is the only place that knows about the sections a type adds. */
+  templateFor(type: string, name: string): TemplateSpec {
+    const template = this.template(name);
+    const own = this.type(type).sections.find((item) => item.template === name);
+    const others = [...this.types.values()].flatMap((item) => item.sections).filter((item) => item.template === name && item !== own);
+    const added = parseOutline(own?.content ?? "").sections.map(({ title }) => title);
+    return {
+      ...template,
+      content: own ? `${template.content.trimEnd()}\n\n${own.content.trim()}\n` : template.content,
+      required: [...template.required, ...added.map((title) => [title])],
+      added,
+      otherTypes: others.map(({ content }) => content.trim()).join("\n\n")
+    };
+  }
+
+  /** Every template, also the ones the type does not need. */
+  templatesFor(type: string): TemplateSpec[] {
+    return [...this.templates.keys()].map((name) => this.templateFor(type, name));
   }
 }
 

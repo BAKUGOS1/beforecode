@@ -1,5 +1,7 @@
 import { CONTEXT_FILE } from "../../core/context.js";
 import { notUsedText } from "../../core/problems.js";
+import { QUESTIONS_FILE } from "../../core/questions.js";
+import { comesFromQuestions } from "../../core/template.js";
 import { plural } from "../../core/text.js";
 import { flag, type Command } from "../command.js";
 import { OPTIONS, openProject, sentence, writeData, writeReport } from "../shared.js";
@@ -22,7 +24,9 @@ export const sync: Command = {
     if (report.kept.length) {
       lines.push("", "Left alone because you edited them:");
       lines.push(...report.kept.map(({ file, blocks }) => `- ${file}: ${blocks.join(", ")}`));
-      lines.push("To take the context value again, delete the text between the two markers and run sync.");
+      const blocks = report.kept.flatMap((item) => item.blocks);
+      const sources = [...(blocks.every(comesFromQuestions) ? [] : [CONTEXT_FILE]), ...(blocks.some(comesFromQuestions) ? [QUESTIONS_FILE] : [])];
+      lines.push(`To take the value from ${sources.map((name) => project.path(name)).join(" or ")} again, delete the text between the two markers and run sync.`);
     }
     if (report.notes.length) lines.push("", "Please review:", ...report.notes.map((note) => `- ${note.file}: ${note.text}`));
     if (report.unmanaged.length) {

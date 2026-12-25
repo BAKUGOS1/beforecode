@@ -1,8 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BeforeCodeError } from "../errors.js";
-import { auditProject, findDocument, type ProjectAudit } from "../core/audit.js";
-import { appendText, blockState, findBlocks, renderBlock, replaceBlocks } from "../core/blocks.js";
+import { auditDocument, auditProject, findDocument, findDocuments, type ProjectAudit } from "../core/audit.js";
+import { appendText, blockState, findBlocks, neutralize, renderBlock, replaceBlocks } from "../core/blocks.js";
 import {
   CONTEXT_FILE,
   DEFAULT_NAME,
@@ -17,11 +17,12 @@ import {
 import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff, type HandoffInput } from "../core/handoff.js";
 import { parseOutline } from "../core/markdown.js";
-import type { Registry } from "../core/pack.js";
-import { QUESTIONS_FILE, moveAnswers, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
-import { missingBlocks, renderTemplate, syncDocument } from "../core/template.js";
+import type { Registry, TemplateSpec } from "../core/pack.js";
+import { QUESTIONS_FILE, addQuestions, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers, type TypeQuestion } from "../core/questions.js";
+import { addSections, missingBlocks, renderTemplate, syncDocument, templateBlocks } from "../core/template.js";
 import { isHandoffFile } from "../core/trace.js";
 import { isDecided } from "../core/placeholder.js";
+import { squash, words } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
 import {
   CONFIG_FILE,
@@ -56,9 +57,29 @@ export interface WriteOptions {
   dryRun?: boolean | undefined;
 }
 
+export interface StartOptions extends WriteOptions {
+  /** Answers to open questions that are known already, by the id of the question. */
+  answers?: Answers | undefined;
+  /** The text each answer was made from. It stays in the idea when no document of this type shows the answer. */
+  answerSections?: Answers | undefined;
+}
+
+export interface AddOptions extends WriteOptions {
+  /** Only for a repeatable template: what this one is about. */
+  title?: string | undefined;
+}
+
+export interface AddedPart {
+  file: string;
+  kind: "section" | "question";
+  text: string;
+}
+
 export interface WriteResult {
   dryRun: boolean;
   changes: FileChange[];
+  /** What an existing file received at its end or in its list, while the rest of it stayed as it was. */
+  added: AddedPart[];
   skipped: string[];
   backup: string | null;
   /** Set when the settings now name another documentation folder. */
@@ -171,7 +192,7 @@ export class Project {
   }
 
   /** Captures the context first, then writes every document the project type needs. */
-  async start(input: ProjectContext, { force, dryRun }: WriteOptions = {}): Promise<WriteResult & { context: ProjectContext; detection: Detection | null }> {
+  async start(input: ProjectContext, { force, dryRun, answers = new Map(), answerSections = new Map() }: StartOptions = {}): Promise<WriteResult & { context: ProjectContext; detection: Detection | null }> {
     if (this.hasContext && !force) {
       throw new BeforeCodeError(
         "CONTEXT_EXISTS",
@@ -183,18 +204,21 @@ export class Project {
     const context = mergeContext(emptyContext(), input);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
     const chosen = this.requestedType ?? context.projectType;
-    const detection = chosen ? null : detectType([context.idea, context.problem, ...context.features].join("\n"), this.registry);
-    context.projectType = this.registry.type(chosen || detection!.type).name;
+    const detection = chosen ? null : detectType([context.idea, context.problem, ...context.goals, ...context.features, ...context.commands, ...answers.values()].join("\n"), this.registry);
+    const type = this.registry.type(chosen || detection!.type);
+    context.projectType = type.name;
+    const shown = new Set(type.documents.flatMap((name) => templateBlocks(this.registry.templateFor(type.name, name).content)));
+    context.idea = [context.idea, ...[...answerSections].filter(([id]) => !shown.has(`answer-${id}`)).map(([, text]) => text)].join("\n\n").trim();
 
     const plan = new Plan(this);
     plan.write(CONTEXT_FILE, renderContextDocument(context), force);
-    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context), force);
+    plan.write(QUESTIONS_FILE, renderQuestionsDocument(context, { answers, extra: type.questions }), force);
     this.planDocuments(plan, context, force);
     const result = await plan.save({ projectName: context.projectName, projectType: context.projectType }, dryRun);
     return { ...result, context, detection };
   }
 
-  /** Adds the documents that are missing for a project type. */
+  /** Adds what is missing for a project type: documents, and also the sections and questions of that type. */
   async init({ force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
     this.assertReadable();
     await this.assertSameDocs();
@@ -216,14 +240,32 @@ export class Project {
     context.projectType = this.registry.type(this.requestedType ?? (context.projectType || "small")).name;
     const plan = new Plan(this);
     this.planDocuments(plan, context, force);
+    // Before the first run, the files in the folder are the person's own and not a plan to complete.
+    if (this.hasConfig && !force) this.planSections(plan, context);
+    plan.ask(this.registry.type(context.projectType).questions);
     return plan.save({ projectName: context.projectName, projectType: context.projectType }, dryRun);
   }
 
-  async add(templateName: string, { force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
+  /** Adds one document. A repeatable one, such as a decision record, takes a title and gets the next number. */
+  async add(templateName: string, { force, dryRun, title }: AddOptions = {}): Promise<WriteResult> {
     this.assertReadable();
-    const template = this.registry.template(templateName);
+    const template = this.registry.templateFor(this.type, templateName);
     const plan = new Plan(this);
-    plan.write(findDocument(template, this.files.keys()) ?? template.file, renderTemplate(template.content, this.namedContext()), force);
+    const content = renderTemplate(template.content, this.namedContext(), plan.answers);
+    if (title !== undefined) {
+      const name = squash(title);
+      plan.write(numberedFile(template, name, this.files.keys()), content.replace(/^# .*$/m, (line) => `${line}: ${neutralize(name)}`), force);
+      return plan.save(null, dryRun);
+    }
+    const [existing, ...others] = findDocuments(template, this.files.keys());
+    // With several records, --force would have to guess which one to replace.
+    if (template.repeatable && existing && (!force || others.length)) {
+      throw new BeforeCodeError("FILE_EXISTS", `${this.path(existing)} already exists.`, `Give the next one a title, for example: beforecode add ${template.name} "Use Postgres"`);
+    }
+    plan.write(existing ?? template.file, content, force);
+    // A document of another type can show the answer to a question that nobody has asked here.
+    const blocks = plan.skipped.length ? [] : templateBlocks(template.content);
+    plan.ask([...this.registry.types.values()].flatMap((type) => type.questions).filter(({ id }) => blocks.includes(`answer-${id}`)));
     return plan.save(null, dryRun);
   }
 
@@ -241,6 +283,7 @@ export class Project {
     if (answers.fields.length) plan.update(CONTEXT_FILE, answers.content);
     for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
+    const written = plan.answers;
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
@@ -250,7 +293,7 @@ export class Project {
         if (settled.content !== content) plan.update(name, settled.content);
         continue;
       }
-      const result = syncDocument(content, context);
+      const result = syncDocument(content, context, written);
       if (result.updated.length) {
         plan.update(name, result.content);
         report.updated.push({ file: this.path(name), blocks: result.updated });
@@ -265,7 +308,7 @@ export class Project {
     const audit = this.auditFiles(type.name, plan.files, context);
     report.missing = audit.missing;
     for (const doc of audit.documents) {
-      const blocks = doc.file ? missingBlocks(this.registry.template(doc.template).content, plan.files.get(doc.file)!) : [];
+      const blocks = doc.file ? missingBlocks(this.registry.templateFor(type.name, doc.template).content, plan.files.get(doc.file)!) : [];
       if (blocks.length) report.unmanaged.push({ file: this.path(doc.file!), blocks });
     }
     for (const target of await this.handoffTargets(context, audit)) {
@@ -383,11 +426,24 @@ export class Project {
   private planDocuments(plan: Plan, context: ProjectContext, force: boolean | undefined): void {
     // 00 and 01 are the context and the questions, and 02 stays free for the person's own notes.
     const offset = plan.files.has(CONTEXT_FILE) ? 3 : 1;
+    const { answers } = plan;
     this.registry.type(context.projectType).documents.forEach((name, index) => {
-      const template = this.registry.template(name);
+      const template = this.registry.templateFor(context.projectType, name);
       const file = findDocument(template, this.files.keys()) ?? `${String(index + offset).padStart(2, "0")}-${template.file}`;
-      plan.write(file, renderTemplate(template.content, context), force);
+      plan.write(file, renderTemplate(template.content, context, answers), force);
     });
+  }
+
+  /** Adds the sections of the project type to documents that were made for another type or by an older version. */
+  private planSections(plan: Plan, context: ProjectContext): void {
+    for (const name of this.registry.type(context.projectType).documents) {
+      const template = this.registry.templateFor(context.projectType, name);
+      const file = findDocument(template, this.files.keys());
+      if (!file) continue;
+      const current = this.files.get(file)!;
+      const titles = auditDocument(current, template, this.registry.boilerplate).filter((section) => section.fromType).map((section) => section.title);
+      if (titles.length) plan.complete(file, addSections(current, renderTemplate(template.content, context, plan.answers), titles), "section", titles);
+    }
   }
 
   /** @internal Keeps this object in step with the disk, so it can be used again. */
@@ -431,6 +487,16 @@ async function readFoldersBelow(folder: string): Promise<Map<string, string>> {
   return new Map((await Promise.all(read)).flat());
 }
 
+/** "decision-record-002-use-postgres.md". A document without a number counts as the first one. */
+function numberedFile(template: TemplateSpec, title: string, files: Iterable<string>): string {
+  const slug = [...words(title.toLowerCase()).join("-")].slice(0, 60).join("").replace(/-$/, "");
+  if (!template.repeatable) throw new BeforeCodeError("USAGE", `There can be only one ${template.title} in a plan.`);
+  if (!slug) throw new BeforeCodeError("USAGE", `The title "${title}" needs letters or digits.`);
+  const found = findDocuments(template, files);
+  const highest = Math.max(found.length, ...found.map((name) => Number(/-(\d{1,6})(?:-|\.md$)/i.exec(name)?.[1] ?? 0)));
+  return template.file.replace(/\.md$/i, `-${String(highest + 1).padStart(3, "0")}-${slug}.md`);
+}
+
 export type HandoffState = "none" | "other" | "plan";
 
 export interface SyncReport {
@@ -454,12 +520,18 @@ export interface SyncReport {
 class Plan {
   readonly files: Map<string, string>;
   readonly changes: FileChange[] = [];
-  readonly skipped: string[] = [];
+  readonly added: AddedPart[] = [];
+  skipped: string[] = [];
   private readonly project: Project;
 
   constructor(project: Project) {
     this.project = project;
     this.files = new Map(project.files);
+  }
+
+  /** What the questions file says now, also when this run has just written it. */
+  get answers(): Answers {
+    return collectAnswers(this.files.get(QUESTIONS_FILE) ?? "");
   }
 
   write(name: string, content: string, force: boolean | undefined): void {
@@ -474,6 +546,22 @@ class Plan {
     else if (current !== content) this.change(path, content, "replace");
   }
 
+  /** Adds something to a file that is there already. */
+  complete(name: string, content: string, kind: AddedPart["kind"], texts: string[]): void {
+    const file = this.project.path(name);
+    this.update(name, content);
+    this.added.push(...texts.map((text) => ({ file, kind, text })));
+    this.skipped = this.skipped.filter((path) => path !== file);
+  }
+
+  /** Puts these questions into the questions file, unless they are there already. */
+  ask(questions: TypeQuestion[]): void {
+    const current = this.files.get(QUESTIONS_FILE);
+    if (current === undefined) return;
+    const { content, added } = addQuestions(current, questions);
+    if (added.length) this.complete(QUESTIONS_FILE, content, "question", added.map(({ text }) => text));
+  }
+
   update(name: string, content: string): void {
     this.files.set(name, content);
     this.change(this.project.path(name), content, "update");
@@ -485,7 +573,7 @@ class Plan {
 
   async save(config: Pick<Config, "projectName" | "projectType"> | null, dryRun = false): Promise<WriteResult> {
     const changes = [...this.changes, ...(config ? this.project.configChanges(config) : [])];
-    const result = { dryRun, changes, skipped: this.skipped, backup: null, docsMoved: config && this.project.docsMoved };
+    const result = { dryRun, changes, added: this.added, skipped: this.skipped, backup: null, docsMoved: config && this.project.docsMoved };
     const verify = () => this.project.assertSourcesUnchanged(changes);
     await verify();
     if (dryRun) {

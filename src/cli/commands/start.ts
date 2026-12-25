@@ -4,14 +4,14 @@ import { BeforeCodeError } from "../../errors.js";
 import { CONTEXT_FILE, contextGaps, emptyContext, mergeContext, parseIdeaDetails, parseList, renderFields, type ParsedIdea, type ProjectContext } from "../../core/context.js";
 import { headingKey } from "../../core/markdown.js";
 import type { Registry } from "../../core/pack.js";
-import { QUESTIONS_FILE } from "../../core/questions.js";
+import { QUESTIONS_FILE, type Answers } from "../../core/questions.js";
 import { closest } from "../../core/text.js";
 import { assertReadable, decodeText, errorCode } from "../../workspace/files.js";
 import { text, type Command, type CommandInput, type Io, type Values } from "../command.js";
 import { askForContext } from "../prompt.js";
 import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
 
-const CONTEXT_FLAGS = ["idea", "problem", "users", "features", "out", "tech", "ai", "deadline"];
+const CONTEXT_FLAGS = ["idea", "problem", "users", "goals", "features", "out", "tech", "ai", "deadline"];
 
 export const start: Command = {
   name: "start",
@@ -23,6 +23,7 @@ export const start: Command = {
     idea: { type: "string", value: "<text>", description: "The idea in one or two sentences" },
     problem: { type: "string", value: "<text>", description: "The problem it solves" },
     users: { type: "string", value: "<list>", description: "Target users, separated by commas" },
+    goals: { type: "string", value: "<list>", description: "What the project should achieve, separated by commas" },
     features: { type: "string", value: "<list>", description: "Features of the first version, separated by commas" },
     out: { type: "string", value: "<list>", description: "What is out of scope, separated by commas" },
     tech: { type: "string", value: "<list>", description: "Tech preferences, separated by commas" },
@@ -43,7 +44,7 @@ export const start: Command = {
     const { values, io } = input;
     let project = await openProject(input);
     const write = { force: values.force === true, dryRun: values["dry-run"] === true };
-    // Stop before asking ten questions when the answers could not be saved.
+    // Stop before asking all the questions when the answers could not be saved.
     await project.start(emptyContext(), { ...write, dryRun: true });
 
     const given = await readContext(input, project.registry);
@@ -52,7 +53,7 @@ export const start: Command = {
     try {
       // The questions take minutes, and files can change in that time, so they are read again.
       if (answers) project = await openProject(input);
-      result = await project.start(answers ?? given!.context, write);
+      result = await project.start(answers ?? given!.context, { ...write, answers: given?.answers, answerSections: given?.answerSections });
     } catch (error) {
       if (answers) io.stdout.write(`\nYour answers could not be saved. Copy them into a file such as idea.md, and add --from idea.md to the command next time:\n\n${renderFields(answers)}\n\n`);
       throw error;
@@ -96,13 +97,14 @@ function readingReport(reading: (Reading & { missing: string[] }) | null, keepsI
   ];
 }
 
-async function readContext({ values, io }: CommandInput, registry: Registry): Promise<{ context: ProjectContext; idea: Reading | null } | null> {
+async function readContext({ values, io }: CommandInput, registry: Registry): Promise<{ context: ProjectContext; idea: Reading | null; answers?: Answers; answerSections?: Answers } | null> {
   const fromFlags: Partial<ProjectContext> = {
     projectName: text(values, "name") ?? "",
     projectType: text(values, "type") ?? "",
     idea: text(values, "idea")?.trim() ?? "",
     problem: text(values, "problem")?.trim() ?? "",
     users: parseList(text(values, "users") ?? ""),
+    goals: parseList(text(values, "goals") ?? ""),
     features: parseList(text(values, "features") ?? ""),
     outOfScope: parseList(text(values, "out") ?? ""),
     tech: parseList(text(values, "tech") ?? ""),
@@ -123,7 +125,7 @@ async function readContext({ values, io }: CommandInput, registry: Registry): Pr
       idea.notUsed.push(...idea.understood.filter(isType).map(({ heading }) => ({ section: heading, text: projectType })));
       idea.understood = idea.understood.filter((item) => !isType(item));
     }
-    return { context, idea };
+    return { context, idea, answers: parsed.answers, answerSections: parsed.answerSections };
   }
   return CONTEXT_FLAGS.some((key) => values[key] !== undefined) ? { context: mergeContext(emptyContext(), fromFlags), idea: null } : null;
 }
