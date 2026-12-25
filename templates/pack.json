@@ -99,7 +99,7 @@
       "file": "trd.md",
       "title": "Technical Requirements",
       "category": "engineering",
-      "aliases": ["technical-requirements.md"],
+      "aliases": ["technical-requirements.md", "architecture.md", "technical-design.md"],
       "required": [
         ["Architecture Overview", "Architecture Recommendation", "Architecture"],
         ["Tech Stack", "Modules", "System Components"],
@@ -132,7 +132,21 @@
       "title": "Decision Record",
       "category": "engineering",
       "aliases": ["adr.md"],
+      "repeatable": true,
       "required": ["Decision", "Context"]
+    },
+    "agent-design": {
+      "file": "agent-design.md",
+      "title": "Agent Design",
+      "category": "engineering",
+      "required": [
+        ["Goal and Stop Conditions", "Goal"],
+        "Hard Limits",
+        ["Tools", "Tool Permissions"],
+        ["Memory and Data", "Memory"],
+        ["Cost and Step Limits", "Cost Limits"],
+        ["Human Handover", "Human Approval"]
+      ]
     },
     "implementation-plan": {
       "file": "implementation-plan.md",
@@ -164,6 +178,18 @@
         ["Exit Criteria", "Release Gate"]
       ]
     },
+    "evaluation-plan": {
+      "file": "evaluation-plan.md",
+      "title": "Evaluation Plan",
+      "category": "quality",
+      "aliases": ["evals.md"],
+      "required": [
+        ["Test Set", "Test Cases"],
+        "Pass Mark",
+        "Failure Cases",
+        "When to Run Again"
+      ]
+    },
     "deployment-plan": {
       "file": "deployment-plan.md",
       "title": "Deployment Plan",
@@ -186,6 +212,7 @@
       "label": "Portfolio",
       "bestFor": "Portfolio or personal website",
       "documents": ["project-brief", "ux-flows", "ui-system", "build-plan", "qa-test-plan"],
+      "sections": { "project-brief": "project-brief.portfolio.md", "ux-flows": "ux-flows.portfolio.md" },
       "keywords": ["portfolio", "personal website", "personal site"]
     },
     "saas": {
@@ -204,6 +231,7 @@
         "implementation-plan",
         "deployment-plan"
       ],
+      "sections": { "prd": "prd.saas.md", "trd": "trd.saas.md" },
       "keywords": ["saas", "subscription", "multi-tenant", "b2b", "workspaces"]
     },
     "crm": {
@@ -213,14 +241,15 @@
         "business-requirements",
         "research-report",
         "prd",
-        "srs",
+        "trd",
         "permission-matrix",
         "database-schema",
         "api-documentation",
         "qa-test-plan",
         "implementation-plan"
       ],
-      "keywords": ["crm", "erp", "sales pipeline", "lead", "deal", "customer relationship"]
+      "sections": { "prd": "prd.crm.md", "trd": "trd.crm.md", "database-schema": "database-schema.crm.md" },
+      "keywords": ["crm", "erp", "sales pipeline", "sales team", "lead management", "lead tracker", "lead tracking", "manage leads", "deal tracker", "lead?", "deal?", "customer relationship"]
     },
     "ecommerce": {
       "label": "E-commerce or marketplace",
@@ -236,9 +265,11 @@
         "api-documentation",
         "permission-matrix",
         "qa-test-plan",
+        "implementation-plan",
         "deployment-plan"
       ],
-      "keywords": ["shop", "store", "marketplace", "ecommerce", "e-commerce", "cart", "checkout"]
+      "sections": { "prd": "prd.ecommerce.md" },
+      "keywords": ["online store", "online shop", "web store", "web shop", "webshop", "shopify", "shop?", "store?", "sell?", "home delivery?", "marketplace", "ecommerce", "e-commerce", "cart", "checkout"]
     },
     "mobile": {
       "label": "Mobile app",
@@ -247,12 +278,14 @@
         "project-brief",
         "prd",
         "ux-flows",
+        "trd",
         "api-documentation",
         "permission-matrix",
         "qa-test-plan",
         "implementation-plan",
         "deployment-plan"
       ],
+      "sections": { "ux-flows": "ux-flows.mobile.md", "deployment-plan": "deployment-plan.mobile.md" },
       "keywords": ["mobile app", "android", "ios", "flutter", "react native"]
     },
     "ai-agent": {
@@ -262,13 +295,16 @@
         "project-brief",
         "research-report",
         "prd",
+        "agent-design",
         "trd",
-        "database-schema",
-        "api-documentation",
         "permission-matrix",
+        "evaluation-plan",
         "qa-test-plan",
         "implementation-plan",
         "deployment-plan"
+      ],
+      "questions": [
+        { "id": "agent-never", "group": "Product", "text": "What must the agent never do, even when a user asks for it?" }
       ],
       "keywords": ["ai", "ai agent", "autonomous agent", "llm", "chatbot", "rag"]
     },
@@ -276,10 +312,28 @@
       "label": "Open-source tool",
       "bestFor": "Public library, CLI, or developer tool",
       "documents": ["project-brief", "prd", "trd", "build-plan", "qa-test-plan", "deployment-plan"],
+      "sections": { "trd": "trd.opensource.md", "deployment-plan": "deployment-plan.opensource.md" },
+      "questions": [
+        { "id": "screens", "text": "Which commands, functions or settings are critical for the first version?" },
+        { "id": "tech", "text": "Which language, runtime and main libraries should be used?" },
+        { "id": "data", "text": "What does it read, write or send, and what must stay private?" }
+      ],
       "keywords": ["open source", "npm package", "cli", "developer tool", "sdk"]
     }
   },
   "boilerplate": [
+    "Describe the project in one sentence.",
+    "What problem is being solved and why now?",
+    "- Primary user:",
+    "- Secondary user:",
+    "- Goal 1",
+    "- Goal 2",
+    "What is included in the first useful version?",
+    "What is intentionally not included?",
+    "How will the project be judged successful?",
+    "Describe the product and release.",
+    "Describe the technical approach and boundaries.",
+    "- Component 1",
     "- TBD — confirm goals from the source context.",
     "TBD — define the measurable outcome that proves v1 worked.",
     "What decisions should this research support?",
@@ -316,6 +370,13 @@
     "Generated from docs/00-project-context.md. Do not invent missing requirements.",
     "Declared preferences: TBD",
     "| FR-001 | TBD — derive only from confirmed MVP features: TBD | Must | TBD |",
+    "| Frontend | TBD | TBD |",
+    "| Backend | TBD | TBD |",
+    "| Database | TBD | TBD |",
+    "- Login: TBD",
+    "- Access control: TBD",
+    "- In scope: TBD",
+    "- Out of scope: TBD",
     ["- UI:", "- API:", "- Integration:"],
     ["Entry → Action → Confirmation → Next step"],
     ["- Empty:", "- Error:", "- Loading:"],
@@ -330,6 +391,7 @@
       "| Database | TBD | Confirm before implementation |"
     ],
     ["Client → service boundary → persistence layer"],
+    ["Client → API → Service → Database"],
     ["- Auth: TBD", "- Authorization: TBD", "- Logging: TBD", "- Error handling: TBD"],
     ["| users | User accounts |"],
     ["### users", "| id | uuid | yes | Primary key |", "| created_at | timestamptz | yes | Audit field |"],

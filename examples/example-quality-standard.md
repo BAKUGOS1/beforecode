@@ -1,62 +1,35 @@
 # Example Quality Standard
 
-This standard defines what a professional BeforeCode example should contain.
+This is the bar for every new example in this folder. [SaaS CRM Pro](saas-crm-pro/README.md) meets it. The two hand-written packs are older and do not.
 
-## Purpose
+## Made With BeforeCode
 
-Examples should prove that BeforeCode is not a random template generator. A reference example should show how a real project moves from context to implementation-ready documentation.
+- Create the plan with `beforecode start` and keep the file names of the CLI.
+- Answer the open questions, or move them to a later version, until `beforecode check --strict` passes.
+- Run `beforecode handoff`, and commit `idea.md`, `.beforecoderc.json` and `AGENTS.md` with the documents.
+- Add a `README.md` that says what the product is and which document to read first.
 
-## Required Files for a Detailed Pack
+## Depth
 
-| File | Purpose |
+| Document | Minimum |
 |---|---|
-| `README.md` | Product summary, document map, workflow, and learning goal |
-| `00-project-context.md` | Source-of-truth product context |
-| `01-open-questions.md` | Unresolved decisions and missing context |
-| `03-prd.md` | Product requirements, personas, MVP scope, acceptance criteria |
-| `04-trd.md` | Architecture, stack, modules, constraints, risks |
-| `05-data-model.md` or `05-erd.md` | Entities, relationships, table design, indexes |
-| `06-api-spec.md` | API routes, actions, payloads, validation, errors |
-| `07-ux-flows.md` | Screens, user journeys, states, empty/error flows |
-| `08-permission-matrix.md` | Role access, ownership, destructive actions, audit rules |
-| `09-qa-test-plan.md` | Critical workflows, negative tests, performance gates |
-| `10-ai-handoff.md` | Agent instructions, allowed changes, blocked changes, stop conditions |
-
-## Depth Target
-
-| File Type | Minimum Standard |
-|---|---|
-| Context | clear idea, users, scope, non-goals, constraints |
-| PRD | 7+ functional requirements with acceptance criteria |
-| TRD | architecture, modules, data flow, risks, implementation order |
-| Data/API | enough detail for a developer or AI agent to start safely |
-| QA | P0/P1 workflows, negative tests, release gate |
-| AI handoff | source-of-truth docs, allowed scope, blocked actions, verification |
+| Context | Clear idea, problem, users, features, and what is out of scope |
+| PRD | At least 7 functional requirements, each with acceptance criteria |
+| TRD | Architecture, tech stack with reasons, security, risks |
+| Database and API | Enough detail for a developer or an AI agent to start safely |
+| QA | Critical paths, negative tests, and a rule for when the release stops |
 
 ## Writing Rules
 
-- Use concrete domain language.
-- Avoid empty generic phrases like “manage things” or “improve experience.”
+- Use concrete words from the domain of the product. Avoid empty phrases like "manage things" or "improve experience".
 - Add measurable targets where possible.
-- Keep assumptions separate from confirmed facts.
-- Every critical product behavior should be testable.
-- If something is unknown, mark it as `TBD` and add an open question.
+- Every critical behavior must be testable.
+- Keep assumptions separate from confirmed facts. If something is unknown, write `TBD` and add an open question.
 
-## Traceability Standard
+## Traceability
 
-A strong example should let readers trace:
+A reader must be able to follow one requirement through the whole plan:
 
 ```text
-Requirement → Data model → API/action → Screen/flow → QA test → AI handoff instruction
+Requirement → Database → API → Screen → Test → AI handoff
 ```
-
-## AI Agent Safety Standard
-
-Every detailed example should tell an AI coding agent:
-
-- which docs are source-of-truth
-- what changes are allowed
-- what changes are blocked
-- when to stop and ask for review
-- what tests or checks to run
-- what output summary to provide

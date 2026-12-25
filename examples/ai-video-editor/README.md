@@ -1,6 +1,8 @@
 # AI Video Editor Reference Pack
 
-AI Video Editor is a detailed BeforeCode reference pack for a browser-based AI video creation and editing platform. It is inspired by advanced product documentation patterns: product vision, PRD, TRD, workflow orchestration, AI agents, rendering, storage, API contracts, QA, and handoff.
+Hand-written reference documents for ClipForge AI, an invented browser-based video editor with AI suggestions.
+
+They were written before BeforeCode had its present file names and checks. They show how much detail a plan can have, but they are not output of the CLI, and `beforecode check` does not call them ready.
 
 ## Product Summary
 
@@ -26,7 +28,7 @@ User creates workspace project
 | `01-open-questions.md` | Product, technical, and rights decisions |
 | `03-prd.md` | Product requirements and user workflows |
 | `04-trd.md` | System architecture and module boundaries |
-| `05-system-architecture.md` | C4-style architecture, services, and lifecycle |
+| `05-system-architecture.md` | Services, database entities, and render job lifecycle |
 | `06-agent-workflows.md` | AI planning, caption, scene, and review workflows |
 | `07-rendering-pipeline.md` | Queue, FFmpeg/export, presets, failure states |
 | `08-qa-regression-plan.md` | Regression suite for editor/rendering/AI |
@@ -40,8 +42,12 @@ User creates workspace project
 - How to write QA plans for timeline, captions, rendering, and failure states.
 - How to prevent AI agents from inventing rights, rendering, or storage behavior.
 
-## Recreate With BeforeCode
+## Start From This Context
+
+Copy [00-project-context.md](00-project-context.md) into your own project as `idea.md`, then run:
 
 ```bash
-npx beforecode start --from examples/ai-video-editor/00-project-context.md
+npx beforecode start --from idea.md
 ```
+
+This makes a new plan from the idea, the users and the scope. It does not recreate the documents in this folder.

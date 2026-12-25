@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { Registry, parseManifest, type Pack } from "../core/pack.js";
 import { DEFAULT_PACK } from "./package-info.js";
-import { applyChanges, readOptional, toPosix, type FileChange } from "./files.js";
+import { applyChanges, chosenFolder, readOptional, type FileChange } from "./files.js";
 
 /** Reads a pack folder. A pack is only JSON and Markdown: no code from it is ever run. */
 export async function loadPack(folder: string, label = folder): Promise<Pack> {
@@ -16,14 +16,14 @@ export async function loadPack(folder: string, label = folder): Promise<Pack> {
     throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json is not valid JSON.`);
   }
   const manifest = parseManifest(data, `${label}/pack.json`);
-  const templates = await Promise.all(
-    manifest.templates.map(async (template) => {
-      const content = await readOptional(join(folder, template.file));
-      if (content === null) throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json names ${template.file}, but that file does not exist.`);
-      return { ...template, content };
-    })
-  );
-  return { ...manifest, templates };
+  const withContent = async <T extends { file: string }>(item: T): Promise<T & { content: string }> => {
+    const content = await readOptional(join(folder, item.file));
+    if (content === null) throw new BeforeCodeError("PACK_INVALID", `${label}/pack.json names ${item.file}, but that file does not exist.`);
+    return { ...item, content };
+  };
+  const templates = await Promise.all(manifest.templates.map(withContent));
+  const types = await Promise.all(manifest.types.map(async (type) => ({ ...type, sections: await Promise.all(type.sections.map(withContent)) })));
+  return { ...manifest, templates, types };
 }
 
 /** "./packs/health" is a folder. "beforecode-pack-health" is an installed npm package. */
@@ -59,8 +59,8 @@ export async function loadRegistry(cwd: string, references: string[]): Promise<R
 
 /** Creates a small working pack that a person can edit. */
 export async function createPack(cwd: string, folder: string): Promise<{ files: string[]; type: string }> {
-  const target = resolve(cwd, folder);
-  const name = toPosix(target).split("/").pop()!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "my-pack";
+  const base = chosenFolder(cwd, folder, "The pack folder");
+  const name = base.split("/").pop()!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "my-pack";
   const manifest = {
     schema: 1,
     name,
@@ -69,16 +69,15 @@ export async function createPack(cwd: string, folder: string): Promise<{ files: 
       "launch-notes": { file: "launch-notes.md", title: "Launch Notes", category: "delivery", required: ["Audience", "Message"] }
     },
     types: {
-      [name]: { label: "My project type", bestFor: "Describe when to use it", documents: ["project-brief", "prd", "launch-notes"], keywords: [] }
+      [name]: { label: "My project type", bestFor: "Describe when to use it", documents: ["project-brief", "prd", "launch-notes", "build-plan", "qa-test-plan"], keywords: [] }
     }
   };
   const template = "# {{projectName}} Launch Notes\n\n## Audience\n\n{{block:users}}\n\n## Message\n\n<!-- What should people remember after reading the announcement? -->\n\nTBD\n";
-  const base = toPosix(relative(resolve(cwd), target));
   const changes: FileChange[] = [
     { path: `${base}/pack.json`, content: `${JSON.stringify(manifest, null, 2)}\n`, action: "create" },
     { path: `${base}/launch-notes.md`, content: template, action: "create" }
   ];
-  if ((await readOptional(join(target, "pack.json"))) !== null) {
+  if ((await readOptional(join(cwd, base, "pack.json"))) !== null) {
     throw new BeforeCodeError("FILE_EXISTS", `${folder} already contains a pack.`);
   }
   await applyChanges(cwd, changes);

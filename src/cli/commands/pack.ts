@@ -11,6 +11,7 @@ export const pack: Command = {
   maxPositionals: 2,
   options: {},
   examples: ["beforecode pack new ./packs/health", "beforecode pack check ./packs/health"],
+  plan: "none",
   async run({ positionals, io }) {
     const [action, folder] = positionals;
     if ((action !== "new" && action !== "check") || !folder) {
@@ -26,11 +27,19 @@ export const pack: Command = {
     }
 
     const loaded = await loadPack(await resolvePack(io.cwd, folder), folder);
-    new Registry([await loadDefaultPack(), loaded]);
-    const problems = lintTemplates(loaded);
+    const registry = new Registry([await loadDefaultPack(), loaded]);
+    const problems = lintTemplates(loaded, registry.templates);
     if (problems.length) throw new BeforeCodeError("PACK_INVALID", `${folder} has problems:\n${problems.map((item) => `  - ${item}`).join("\n")}`);
+    const sections = loaded.types.flatMap((type) => type.sections).length;
+    const questions = loaded.types.flatMap((type) => type.questions).length;
+    const parts = [
+      plural(loaded.templates.length, "template"),
+      plural(loaded.types.length, "project type"),
+      ...(sections ? [plural(sections, "document with added sections", "documents with added sections")] : []),
+      ...(questions ? [plural(questions, "question")] : [])
+    ];
     return {
-      text: [`${loaded.name} is valid: ${plural(loaded.templates.length, "template")}, ${plural(loaded.types.length, "project type")}.`],
+      text: [`${loaded.name} is valid: ${parts.join(", ")}.`],
       data: { name: loaded.name, templates: loaded.templates.map((item) => item.name), types: loaded.types.map((item) => item.name) }
     };
   }

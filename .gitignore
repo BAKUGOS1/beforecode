@@ -2,7 +2,6 @@ node_modules/
 *.tgz
 .env
 .env.*
-!.env.example
 tmp-docs/
 beforecode-pack-test/
 dist/

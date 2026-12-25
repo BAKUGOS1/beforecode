@@ -2,9 +2,9 @@
 
 ## Roles
 
-<!-- Every kind of user, including visitors who are not logged in -->
+<!-- The users come from the project context. Add the roles nobody mentions: a visitor who is not logged in, support staff, a person whose access was taken away, and scripts that use a key. -->
 
-- TBD
+{{block:answer-users}}
 
 ## Access Rules
 

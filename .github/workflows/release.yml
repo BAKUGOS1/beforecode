@@ -1,5 +1,6 @@
 name: Release package
 
+# Start it by hand and choose the tag vX.Y.Z under "Use workflow from".
 on:
   workflow_dispatch:
     inputs:
@@ -21,30 +22,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
+      - name: Check that the tag, the package and the changelog name one version
+        run: node ./scripts/check-release.mjs "$GITHUB_REF"
+      - name: Check that the tag is on main
+        run: git merge-base --is-ancestor HEAD origin/main
       - run: npm ci
       - run: npm test
-      - run: npm run verify:package
+      # Packs once into release/ and tests exactly that file.
+      - run: npm run verify:package -- release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package
+          path: release/*.tgz
+          if-no-files-found: error
 
+  # No checkout and no install here: the tested file is published as it is, and no other
+  # code runs next to the right to publish.
   publish:
     if: ${{ inputs.publish }}
     needs: validate
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
-      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - run: npm ci
-      - run: npm test
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
       # npm trusts this workflow through "Trusted Publisher" in the package settings on npmjs.com,
       # so no token is stored. The verbose log says why, if npm ever refuses.
-      - run: npm publish --access public --loglevel verbose
+      - run: npm publish ./*.tgz --access public --provenance --loglevel verbose

@@ -92,7 +92,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok(...EXAMPLE);
       await box.edit("docs/00-project-context.md", "Client Portal", "Portal Two");
       await box.edit("docs/00-project-context.md", "\nsaas\n", "\ncrm\n");
-      assert.match(await box.ok("sync"), /Missing documents: business-requirements, srs/);
+      assert.match(await box.ok("sync"), /Missing documents: business-requirements\. /);
       const config = JSON.parse(await box.read(".beforecoderc.json"));
       assert.deepEqual([config.projectName, config.projectType], ["Portal Two", "crm"]);
     }));
@@ -134,10 +134,10 @@ describe("command line", { concurrency: 8 }, () => {
       assert.equal(stopped.code, 1);
       assert.match(stopped.err, /Nothing was written/);
       assert.deepEqual(await box.list(), []);
-      const typed = await box.answer(["Demo", "Habits", "", "", "web app", "Mobile app", "", "", "", "", ""], "start", "--dry-run");
+      const typed = await box.answer(["Demo", "Habits", "", "", "", "web app", "Mobile app", "", "", "", "", ""], "start", "--dry-run");
       assert.match(typed.out, /"web app" is not in the list/);
       assert.match(typed.out, /Type: Mobile app\n/);
-      const done = await box.answer(["Demo", "Android habit tracker", "students", "", "", "streaks, reminders", "", "", "", ""], "start");
+      const done = await box.answer(["Demo", "Android habit tracker", "students", "", "", "", "streaks, reminders", "", "", "", ""], "start");
       assert.equal(done.code, 0, done.err);
       assert.match(done.out, /Mobile app \(guessed from "android"/);
       assert.match(await box.read("docs/00-project-context.md"), /- streaks\n- reminders/);
@@ -159,12 +159,12 @@ describe("command line", { concurrency: 8 }, () => {
       await box.ok("handoff", "--merge");
       const agents = await box.read("AGENTS.md");
       assert.match(agents, /^# House rules\n\nUse tabs\.\n/);
-      assert.match(agents, /### Build in v1\n\n- login\n- messages/);
+      assert.match(agents, /### Build in v1\n\n- FR-001 \(Must\): login\. Done when: TBD\n- FR-002 \(Must\): messages/);
       assert.match(agents, /### Do not build in v1\n\n- payments/);
       assert.match(agents, /What user or business problem/);
       await box.edit("docs/00-project-context.md", "- messages", "- messages\n- invoices");
       await box.ok("sync");
-      assert.match(await box.read("AGENTS.md"), /- invoices/);
+      assert.match(await box.read("AGENTS.md"), /- FR-003 \(Must\): invoices/);
       assert.match(await box.ok("handoff"), /already up to date/);
     }));
 
@@ -236,10 +236,10 @@ describe("command line", { concurrency: 8 }, () => {
       };
       await fails(/Did you mean "start"/, 2, "strat");
       await fails(/Did you mean --idea/, 2, "start", "--idae", "x");
-      await fails(/Did you mean "saas"/, 1, "init", "--type", "sass");
+      await fails(/Did you mean "saas"/, 2, "init", "--type", "sass");
       await fails(/Unexpected text: two/, 2, "add", "prd", "two");
       await fails(/Which document/, 2, "add");
-      await fails(/Unknown project type: constructor/, 1, "init", "--type", "constructor");
+      await fails(/Unknown project type: constructor/, 2, "init", "--type", "constructor");
       await fails(/no docs\/00-project-context\.md/, 1, "sync");
       await box.write(".beforecoderc.json", "{ nope");
       await fails(/not valid JSON/, 1, "check");
@@ -262,7 +262,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("every command has help", () =>
     Sandbox.use(async (box) => {
       const { commands } = await box.json("help");
-      assert.equal(commands.length, 10);
+      assert.equal(commands.length, 13);
       for (const { name } of commands) {
         assert.match(await box.ok(name, "--help"), /Usage:/);
         assert.equal(await box.ok("help", name), await box.ok(name, "-h"));
@@ -273,7 +273,8 @@ describe("command line", { concurrency: 8 }, () => {
   test("a plan is not ready while the context has gaps, and doctor points to that file", () =>
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Notes app");
-      for (const name of (await box.list("docs")).slice(1)) {
+      await box.write("docs/01-open-questions.md", (await box.read("docs/01-open-questions.md")).replaceAll("[ ]", "[x]"));
+      for (const name of (await box.list("docs")).slice(2)) {
         await box.write(`docs/${name}`, (await box.read(`docs/${name}`)).replaceAll("TBD", "decided and written down"));
       }
       const doctor = await box.json("doctor");
@@ -285,7 +286,7 @@ describe("command line", { concurrency: 8 }, () => {
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Notes app");
       await box.finish();
-      await box.edit("docs/06-qa-test-plan.md", /## Exit Criteria[\s\S]*/, "## Exit Criteria\n\nTBD\n");
+      await box.edit("docs/06-qa-test-plan.md", /## Exit Criteria[\s\S]*/, "## Exit Criteria\n\nAll tests pass on two phones. Limits: TBD\n");
       const result = await box.json("check");
       assert.ok(result.ready && result.score >= 90 && result.score < 100, String(result.score));
       assert.match(await box.ok("check"), /1 section is still unfinished/);
@@ -471,7 +472,7 @@ describe("command line", { concurrency: 8 }, () => {
       await project.start({ ...emptyContext(), projectName: "Demo", idea: "Notes app", features: ["Search"] });
       assert.deepEqual(project.audit().missing, []);
       await project.handoff();
-      assert.match(await box.read("AGENTS.md"), /\*\*Project:\*\* Demo[\s\S]*- Search/);
+      assert.match(await box.read("AGENTS.md"), /\*\*Project:\*\* Demo[\s\S]*- FR-001 \(Must\): Search/);
       assert.equal((await project.sync()).changes.length, 0);
       const reopened = await Project.open({ cwd: box.cwd });
       assert.deepEqual(reopened.audit(), project.audit());
@@ -485,7 +486,7 @@ describe("command line", { concurrency: 8 }, () => {
       await box.finish();
       await box.ok("handoff");
       const doctor = await box.json("doctor");
-      assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["Nothing. The plan is ready to build."]]);
+      assert.deepEqual([doctor.ready, doctor.outdated, doctor.nextSteps], [true, [], ["The plan is ready. Run beforecode next to see what to build."]]);
     }));
 
   test("ready needs every document and at least 90 percent, and the handoff shows the same number", () =>
@@ -508,14 +509,14 @@ describe("command line", { concurrency: 8 }, () => {
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Split bills with friends", "--problem", "People forget", "--users", "friends", "--features", "login");
       await box.ok("handoff");
-      for (const name of (await box.list("docs")).slice(1, 6)) {
+      await box.write("docs/01-open-questions.md", (await box.read("docs/01-open-questions.md")).replaceAll("[ ]", "[x]"));
+      for (const name of (await box.list("docs")).slice(2, 6)) {
         const text = await box.read(`docs/${name}`);
-        const ticked = text.replaceAll("[ ]", "[x]").replace(/(?<!beforecode:out-of-scope .*\n- )TBD/g, "decided and written down");
-        await box.write(`docs/${name}`, ticked);
+        await box.write(`docs/${name}`, text.replace(/(?<!beforecode:out-of-scope .*\n- )TBD/g, "decided and written down"));
       }
       await box.ok("sync");
       const { nextSteps } = await box.json("doctor");
-      assert.match(nextSteps.join("\n"), /still TBD in docs\/00-project-context\.md.*Out of Scope/);
+      assert.match(nextSteps.join("\n"), /Fill in "Out of Scope for v1" in docs\/00-project-context\.md/);
     }));
 
   test("handoff and init refuse a context that is not UTF-8", () =>
@@ -540,7 +541,7 @@ describe("command line", { concurrency: 8 }, () => {
   test("deleting an optional section is not reported as a missing marker", () =>
     Sandbox.use(async (box) => {
       await box.ok(...EXAMPLE);
-      await box.edit("docs/07-trd.md", /## Declared Preferences[\s\S]*?(?=## Tech Stack)/, "");
+      await box.edit("docs/05-prd.md", /## Problem[\s\S]*?(?=## Goals)/, "");
       assert.doesNotMatch(await box.ok("doctor"), /Without markers/);
     }));
 });

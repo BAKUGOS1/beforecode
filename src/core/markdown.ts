@@ -41,8 +41,13 @@ export function parseHeading(line: Line): { level: number; title: string } | nul
   return { level: marks[1]!.length, title: words.join(" ") };
 }
 
+/** A line of dashes, stars or underscores that separates two parts. */
+export const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+
 export interface Outline {
   title: string | null;
+  /** How many lines of the preamble stand above the title. */
+  titleAt: number;
   /** Lines before the first level-2 heading, without the title line. */
   preamble: Line[];
   sections: Section[];
@@ -50,12 +55,13 @@ export interface Outline {
 
 /** Reads a document as one title plus its level-2 sections. */
 export function parseOutline(markdown: string): Outline {
-  const outline: Outline = { title: null, preamble: [], sections: [] };
+  const outline: Outline = { title: null, titleAt: 0, preamble: [], sections: [] };
   let current: Section | null = null;
   for (const line of scanLines(markdown)) {
     const heading = parseHeading(line);
     if (heading?.level === 1 && outline.title === null && !current) {
       outline.title = heading.title;
+      outline.titleAt = outline.preamble.length;
     } else if (heading && heading.level <= 2) {
       current = { title: heading.title, level: heading.level, lines: [] };
       outline.sections.push(current);

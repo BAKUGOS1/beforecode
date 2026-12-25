@@ -1,5 +1,5 @@
-import { fingerprint, normalizeNewlines } from "./text.js";
-import { scanLines } from "./markdown.js";
+import { detectEol, fingerprint, joinRaw, splitRaw } from "./text.js";
+import { closeFence, scanLines } from "./markdown.js";
 
 /**
  * A managed block is the part of a document BeforeCode may update:
@@ -55,17 +55,42 @@ export function isEdited(block: Block): boolean {
   return block.body !== "" && fingerprint(block.body) !== block.stamp;
 }
 
+/**
+ * - `current`: the block holds this text, and its marker says so.
+ * - `stale`: BeforeCode may write the text.
+ * - `edited`: a person changed the block, so it stays.
+ */
+export function blockState(block: Block, body: string): "current" | "stale" | "edited" {
+  // A person who made the same edit here has the right text. Only the fingerprint is old then.
+  if (block.body === body.trim()) return isEdited(block) ? "stale" : "current";
+  return isEdited(block) ? "edited" : "stale";
+}
+
+/** Replaces whole blocks. Every byte outside the markers stays as it is, also a mix of line endings. */
 export function replaceBlocks(markdown: string, replacements: Map<Block, string>): string {
-  const lines = normalizeNewlines(markdown).split("\n");
+  const lines = splitRaw(markdown);
   const parts: string[] = [];
   let next = 0;
   for (const [block, text] of [...replacements].sort(([a], [b]) => a.start - b.start)) {
-    if (block.start > next) parts.push(lines.slice(next, block.start).join("\n"));
-    parts.push(text);
+    const open = lines[block.start]!;
+    const close = lines[block.end]!;
+    const before = open.text.slice(0, open.text.length - open.text.trimStart().length);
+    const after = close.text.slice(close.text.trimEnd().length) + close.end;
+    parts.push(joinRaw(lines.slice(next, block.start)), before, text.replaceAll("\n", open.end), after);
     next = block.end + 1;
   }
-  if (next < lines.length) parts.push(lines.slice(next).join("\n"));
-  return parts.join("\n");
+  return parts.join("") + joinRaw(lines.slice(next));
+}
+
+/** Adds text at the end, after a blank line, and changes no byte before it. */
+export function appendText(markdown: string, text: string): string {
+  const lines = splitRaw(markdown);
+  const last = lines.at(-1)!.text;
+  const closed = closeFence(markdown);
+  let gap = last ? "\n\n" : lines.at(-2)?.text.trim() ? "\n" : "";
+  // An open code block would swallow the new text, so it is closed first.
+  if (closed !== markdown) gap = `${last ? "\n" : ""}${closed.slice(closed.lastIndexOf("\n") + 1)}\n\n`;
+  return markdown + `${gap}${text}\n`.replaceAll("\n", detectEol(markdown));
 }
 
 /** Stops user text from opening or closing a comment, which could fake a marker. */

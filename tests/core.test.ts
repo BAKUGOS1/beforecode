@@ -14,6 +14,7 @@ import { closest } from "../src/core/text.js";
 import { hasPlaceholder, isDecided, isUnknown } from "../src/core/placeholder.js";
 import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
 import { loadRegistry } from "../src/workspace/packs.js";
+import { cpuSeconds } from "./helpers.js";
 
 const registry = await loadRegistry(PACKAGE_ROOT, []);
 const context = (values: Partial<ProjectContext>): ProjectContext => ({ ...emptyContext(), projectName: "Demo", projectType: "small", ...values });
@@ -47,8 +48,8 @@ test("headings inside code blocks are not sections", () => {
   assert.equal(headingKey("2. Non-Goals"), headingKey("non goals"));
 });
 
-test("lists keep commas inside bullets and ignore placeholders", () => {
-  assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard"]);
+test("lists keep commas inside bullets, and a doubt stays with the item before it", () => {
+  assert.deepEqual(parseList("login, dashboard,, TBD"), ["login", "dashboard, TBD"]);
   assert.deepEqual(parseList("maps (Google, OSM), chat, and calls"), ["maps (Google, OSM)", "chat", "calls"]);
   const read = (body: string) => parseIdeaDocument(`Intro\n\n## Features\n\n${body}\n`);
   assert.deepEqual(read("- Book a slot, with OTP\n  and reminder\n* Calendar\n- TBD").features, ["Book a slot, with OTP and reminder", "Calendar"]);
@@ -59,7 +60,7 @@ test("lists keep commas inside bullets and ignore placeholders", () => {
   assert.deepEqual(read("Staff log in, see today's jobs, and close them. Owners get a report.").features.length, 1);
   assert.deepEqual(parseList("TBD, ask Ravi"), ["TBD, ask Ravi"]);
   const two = read("### Must\n\n| ID | Feature |\n|---|---|\n| 1 | Login |\n\n### Later\n\n| ID | Feature |\n|---|---|\n| 2 | Export |");
-  assert.deepEqual(two.features, ["Login", "Export"]);
+  assert.deepEqual([two.features, /### Later\n\n\| ID \| Feature/.test(two.idea)], [["Login"], true]);
   assert.deepEqual(read("| Role | Feature |\n|---|---|\n| Admin | Reports |").features, ["Reports"]);
   assert.deepEqual(parseIdeaDocument("x\n\n## Tech stack\n\n| Area | Tech |\n|---|---|\n| Frontend | React |").tech, ["React"]);
   assert.deepEqual(read("- Backend\n\t- Node\n\t- Postgres").features, ["Backend: Node; Postgres"]);
@@ -125,14 +126,14 @@ test("undecided is recognised in every usual spelling", () => {
 });
 
 test("huge or hostile lines are read quickly", () => {
-  const started = Date.now();
+  const started = process.cpuUsage();
   parseOutline(`#${" ".repeat(50_000)}\u2028\n# a${" ".repeat(50_000)}b\n`);
   const text = renderBlock("idea", "line\n".repeat(200_000));
   assert.ok(syncDocument(text, context({ idea: "short" })).content.length < 200);
   const features = Array.from({ length: 30_000 }, (_, index) => `Feature ${index}`);
   const table = renderTemplate("{{block:features-table}}", context({ features }));
   assert.equal(syncDocument(table, context({ features: [...features, "One more"] })).updated.length, 1);
-  assert.ok(Date.now() - started < 5_000);
+  assert.ok(cpuSeconds(started) < 8);
 });
 
 test("managed blocks notice edits, ignore line endings and skip broken markers", () => {
@@ -231,8 +232,15 @@ test("deleting TBD is not the same as writing something", () => {
   for (const section of auditDocument(cleared, trd, registry.boilerplate)) assert.equal(section.status, "empty", section.title);
   const listed = auditDocument("## Reliability and Security\n\n- Login:\n\n  - phone code by SMS\n  - admin password", trd);
   assert.equal(listed[0]!.status, "done");
-  const half = cleared.replace(/\| Frontend.*/, "| Frontend | React | The team knows it |");
+  const half = cleared.replace(/\| Data storage.*/, "| Data storage | Postgres | The team knows it |");
   assert.equal(auditDocument(half, trd).find((section) => section.title === "Tech Stack")!.status, "partial");
+});
+
+test("the empty lines of the templates of 0.3 still count as nothing", () => {
+  const status = (name: string, markdown: string) => auditDocument(markdown, registry.template(name), registry.boilerplate)[0]!.status;
+  assert.equal(status("trd", "## Tech Stack\n\n| Layer | Choice | Reason |\n|---|---|---|\n| Frontend | TBD | TBD |\n| Backend | TBD | TBD |\n| Database | TBD | TBD |\n"), "empty");
+  assert.equal(status("trd", "## Reliability and Security\n\n- Login: TBD\n- Access control: TBD\n- Logging: TBD\n- Error handling: TBD\n"), "empty");
+  assert.equal(status("qa-test-plan", "## Scope\n\n- In scope: TBD\n- Out of scope: TBD\n"), "empty");
 });
 
 test("short normal answers count, but the sample text of v0.2 does not", () => {
@@ -266,7 +274,7 @@ test("documents are found by exact name, number or alias", () => {
 
 test("questions are answered by a tick, by an answer or by the context", () => {
   const document = renderQuestionsDocument(context({ idea: "x" }));
-  assert.equal(parseQuestions(document).some((question) => question.id === "idea"), false);
+  assert.deepEqual(parseQuestions(document).filter((question) => question.answered).map((question) => question.id), ["idea"]);
   const settled = settleQuestions(document, context({ idea: "x", problem: "p" }));
   assert.equal(settled.settled.length, 1);
   assert.match(settled.content, /- \[x\] What user or business problem.*\n {2}- Answer: see 00-project-context\.md/);

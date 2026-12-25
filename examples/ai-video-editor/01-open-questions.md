@@ -1,5 +1,7 @@
 # Open Questions
 
+Do not invent licensing, rendering, storage, or approval behavior. If it is not defined, mark it as TBD or add an open question here.
+
 ## Product
 
 - What exact video formats and aspect ratios are required for v1?

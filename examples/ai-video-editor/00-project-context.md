@@ -73,7 +73,3 @@ saas
 - Captions remain editable after AI generation.
 - Render failures show actionable messages.
 - AI-generated scenes never overwrite user edits without confirmation.
-
-## BeforeCode Rule
-
-Do not invent licensing, rendering, storage, or approval behavior. If it is not defined, mark it as TBD or add an open question.

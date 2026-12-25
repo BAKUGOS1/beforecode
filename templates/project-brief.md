@@ -1,4 +1,4 @@
-# {{projectName}} Project Brief
+# Project Brief
 
 ## One-line Summary
 
@@ -14,9 +14,9 @@
 
 ## Goals
 
-<!-- What should be true for users or the business once v1 is live? -->
+<!-- What should be true for users or the business once v1 is live? This comes from Goals in the project context. -->
 
-- TBD
+{{block:goals}}
 
 ## MVP Scope
 
@@ -28,6 +28,6 @@
 
 ## Success Criteria
 
-<!-- Which number proves that v1 worked, and by when? -->
+<!-- Which number proves that v1 worked, and by when? This comes from the open questions. Below it, say what the number is today and who looks at it. -->
 
-TBD
+{{block:answer-metric}}

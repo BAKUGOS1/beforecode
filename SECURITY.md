@@ -1,12 +1,14 @@
 # Security Policy
 
-Do not report sensitive security concerns through public issues.
+Please do not report a security problem in a public issue. Use the [private report form](https://github.com/BAKUGOS1/beforecode/security/advisories/new) on GitHub. Only the maintainer can read it.
 
-For this early-stage project, open a private channel with the maintainer before sharing exploit details publicly.
+Say which version you use, what an attacker could do, and how to repeat it.
+
+Only the newest version on npm gets security fixes.
 
 ## Scope
 
-- CLI file generation behavior
-- Package publishing workflow
-- Repository automation
+- Files that the CLI reads and writes, for example a way to write outside the project folder
+- Template packs, which must never run code
+- The npm package and the release workflow
 - Documentation that could encourage unsafe operations
