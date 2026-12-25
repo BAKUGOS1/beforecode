@@ -59,7 +59,7 @@ test("lists keep commas inside bullets and ignore placeholders", () => {
   assert.deepEqual(read("Staff log in, see today's jobs, and close them. Owners get a report.").features.length, 1);
   assert.deepEqual(parseList("TBD, ask Ravi"), ["TBD, ask Ravi"]);
   const two = read("### Must\n\n| ID | Feature |\n|---|---|\n| 1 | Login |\n\n### Later\n\n| ID | Feature |\n|---|---|\n| 2 | Export |");
-  assert.deepEqual(two.features, ["Login", "Export"]);
+  assert.deepEqual([two.features, /### Later\n\n\| ID \| Feature/.test(two.idea)], [["Login"], true]);
   assert.deepEqual(read("| Role | Feature |\n|---|---|\n| Admin | Reports |").features, ["Reports"]);
   assert.deepEqual(parseIdeaDocument("x\n\n## Tech stack\n\n| Area | Tech |\n|---|---|\n| Frontend | React |").tech, ["React"]);
   assert.deepEqual(read("- Backend\n\t- Node\n\t- Postgres").features, ["Backend: Node; Postgres"]);

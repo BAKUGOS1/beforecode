@@ -1,6 +1,15 @@
 /** One definition of "not decided yet", shared by the context, the questions and the score. */
 
-const ANYWHERE = /\b(?:TBD|TBC|FIXME)\b/i;
+const DECIDED = "(?:decided|determined|defined)";
+const ANYWHERE = new RegExp(`\\b(?:TBD|TBC|FIXME|(?:still|yet) to be ${DECIDED})\\b`, "i");
+
+/** "I do not know" as a whole answer, in English, Hinglish and Hindi. "None" and "whatever" are answers. */
+const UNSURE = [
+  "(?:i )?(?:don['’]?t|do not) know(?: yet)?|idk|not sure(?: yet)?|unsure|no idea(?: yet)?",
+  "(?:still )?undecided|not (?:yet )?decided(?: yet)?",
+  "(?:abhi )?(?:(?:pata|decide|tay) nahin?|nahin? pata)(?: hai| hua| kiya)?",
+  "(?:अभी )?(?:पता|तय) नहीं(?: है| हुआ| किया)?"
+].join("|");
 
 // "TODO board" is a product, "TODO ask Ravi" is a reminder.
 const TODO_PRODUCTS = "apps?|boards?|cards?|items?|lists?|managers?|notes?|planners?|reminders?|tasks?|tools?|trackers?|widgets?";
@@ -8,12 +17,20 @@ const TODO_PRODUCTS = "apps?|boards?|cards?|items?|lists?|managers?|notes?|plann
 /** The marks that may stand before the first word. */
 const START = "^[^\\p{L}\\p{N}]*";
 const OPENERS = [
-  new RegExp(`${START}(?:TBD|TBC|FIXME|to be (?:decided|determined|defined))(?![\\p{L}\\p{N}])`, "iu"),
+  new RegExp(`${START}(?:TBD|TBC|FIXME|to be ${DECIDED})(?![\\p{L}\\p{N}])`, "iu"),
   // "To be confirmed by the host" describes the product. "To be confirmed, ask Ravi" does not.
   new RegExp(`${START}to be confirmed(?![\\p{L}\\p{N}])(?!\\s+by\\s+(?:the|an?)\\s)`, "iu"),
   new RegExp(`${START}TODO(?![\\p{L}\\p{N}])(?!\\s+(?:${TODO_PRODUCTS})(?![\\p{L}\\p{N}]))`, "u"),
+  // "Not sure, ask Ravi" is open. "Not sure what to cook?" can be the idea itself.
+  new RegExp(`${START}(?:${UNSURE})(?:!?\\s*$|\\s*[,.;:(–—-])`, "iu"),
+  new RegExp(`${START}(?:not (?:yet )?decided(?![\\p{L}\\p{N}])|(?:still )?undecided (?:about|between|if|on|whether|which)\\s)`, "iu"),
+  // "[Describe the goals here]" is a prompt that nobody replaced. A link or a checkbox is not.
+  /^\s*\[[^\s[\]]+\s[^[\]]+\]\s*$/,
   /^\s*\?+\s*$/
 ];
+
+/** "Postgres or Mongo, to be decided" */
+const ENDS_OPEN = new RegExp(`[,(–—-]\\s*to be ${DECIDED}\\)?[.\\s]*$`, "i");
 
 /** True when a value starts by saying that it is still open. */
 function startsOpen(value: string): boolean {
@@ -53,7 +70,7 @@ export function hasPlaceholder(line: string): boolean {
   const text = maskCode(line);
   let open = ANYWHERE.test(text);
   mapValues(text, (value) => {
-    if (startsOpen(value)) open = true;
+    if (startsOpen(value) || ENDS_OPEN.test(value)) open = true;
     return value;
   });
   return open;
@@ -63,13 +80,21 @@ export function withoutPlaceholders(line: string): string {
   return mapValues(line, (value) => (startsOpen(value) ? " " : value)).replace(new RegExp(ANYWHERE, "gi"), " ");
 }
 
-/** Nothing but a placeholder: "TBD", "To be decided.", "???" or an empty text. */
+const NOTHING = new RegExp(`^(?:tbd|tbc|to be (?:decided|determined|defined|confirmed)|unknown|fixme|${UNSURE}|\\?+)?[.!\\s]*$`, "i");
+
+/** Nothing but a placeholder: "TBD", "To be decided.", "not sure", "???" or an empty text. */
 export function isUnknown(value: string): boolean {
   const text = plainLine(value).trim();
-  return /^(?:tbd|tbc|to be (?:decided|determined|defined|confirmed)|unknown|fixme|\?+)?[.\s]*$/i.test(text) || /^TODO[.:\s]*$/.test(text);
+  return NOTHING.test(text) || /^TODO[.:\s]*$/.test(text);
 }
 
-/** False for "TBD" and also for "TBD, ask Ravi", which has text but no decision. */
+/** True for "TBD" and for "TBD, ask Ravi". */
+export function startsUndecided(value: string): boolean {
+  return isUnknown(value) || startsOpen(plainLine(value));
+}
+
+/** False for "TBD, ask Ravi" and "Postgres or Mongo, to be decided", which have text but no decision. */
 export function isDecided(value: string): boolean {
-  return !isUnknown(value) && !startsOpen(plainLine(value));
+  // In a longer text the last words do not speak for all of it.
+  return !startsUndecided(value) && !(ENDS_OPEN.test(value) && !/[.!?]\s|\n/.test(value.trim()));
 }

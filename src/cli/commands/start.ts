@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { BeforeCodeError } from "../../errors.js";
-import { CONTEXT_FILE, emptyContext, mergeContext, parseIdeaDocument, parseList, type ProjectContext } from "../../core/context.js";
+import { CONTEXT_FILE, contextGaps, emptyContext, mergeContext, parseIdeaDetails, parseList, type ParsedIdea, type ProjectContext } from "../../core/context.js";
+import { headingKey } from "../../core/markdown.js";
 import type { Registry } from "../../core/pack.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
 import { closest } from "../../core/text.js";
@@ -44,10 +45,11 @@ export const start: Command = {
     if (project.hasContext && !write.force) await project.start(emptyContext(), write);
 
     const given = await readContext(input, project.registry);
-    const context = given ?? (await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values));
+    const context = given?.context ?? (await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values));
     const result = await project.start(context, write);
 
-    const lines = [`Project: ${result.context.projectName}`, `Type: ${project.registry.type(result.context.projectType).label}${guessNote(result.detection)}`, "", ...writeReport(result)];
+    const reading = given?.idea ? { ...given.idea, missing: contextGaps(result.context) } : null;
+    const lines = [`Project: ${result.context.projectName}`, `Type: ${project.registry.type(result.context.projectType).label}${guessNote(result.detection, result.dryRun, project.path(CONTEXT_FILE))}`, "", ...readingReport(reading, text(values, "idea") === undefined), ...writeReport(result)];
     if (!result.dryRun) {
       lines.push(
         "",
@@ -58,18 +60,33 @@ export const start: Command = {
         "4. Run beforecode handoff before an AI agent starts coding"
       );
     }
-    return { text: lines, data: { ...writeData(result), context: result.context, detection: result.detection } };
+    return { text: lines, data: { ...writeData(result), context: result.context, detection: result.detection, reading } };
   }
 };
 
-function guessNote(detection: { matched: string[] } | null): string {
+function guessNote(detection: { matched: string[] } | null, dryRun: boolean, contextFile: string): string {
   if (!detection) return "";
-  return detection.matched.length
-    ? ` (guessed from "${detection.matched.join('", "')}", use --type to change it)`
-    : " (no type matched, use --type to change it)";
+  const reason = detection.matched.length ? `guessed from "${detection.matched.join('", "')}"` : "no type matched";
+  // Once the files exist, the type in the context file wins over --type.
+  return ` (${reason}${dryRun ? ", use --type to change it" : `. To change it, edit Project Type in ${contextFile}, then run beforecode init`})`;
 }
 
-async function readContext({ values, io }: CommandInput, registry: Registry): Promise<ProjectContext | null> {
+type Reading = Pick<ParsedIdea, "understood" | "notUsed">;
+
+/** Says what was read from the idea file, so a heading that was not recognised is noticed at once. */
+function readingReport(reading: (Reading & { missing: string[] }) | null, keepsIdea: boolean): string[] {
+  if (!reading) return [];
+  const { understood, notUsed, missing } = reading;
+  const fields = understood.map(({ field, heading }) => (headingKey(field) === headingKey(heading) ? field : `${field} (from "${heading}")`));
+  return [
+    `Understood: ${fields.join(", ") || "only the idea. Headings such as Problem, Users and Features fill the other fields."}`,
+    ...(notUsed.length ? [`${keepsIdea ? "Kept in the idea" : "Not used"}: "${[...new Set(notUsed.map(({ section }) => section))].join('", "')}"`] : []),
+    `Still missing: ${missing.join(", ") || "nothing essential"}`,
+    ""
+  ];
+}
+
+async function readContext({ values, io }: CommandInput, registry: Registry): Promise<{ context: ProjectContext; idea: Reading | null } | null> {
   const fromFlags: Partial<ProjectContext> = {
     projectName: text(values, "name") ?? "",
     projectType: text(values, "type") ?? "",
@@ -84,16 +101,21 @@ async function readContext({ values, io }: CommandInput, registry: Registry): Pr
   };
   const file = text(values, "from");
   if (file !== undefined) {
-    const context = mergeContext(parseIdeaDocument(await readIdea(io, file)), fromFlags);
+    const parsed = parseIdeaDetails(await readIdea(io, file));
+    const context = mergeContext(parsed.context, fromFlags);
+    const idea: Reading = { understood: parsed.understood, notUsed: parsed.notUsed };
     const { projectType } = context;
     // "Type: a web app for clinics" is a description, not one of our names. A typing mistake is still reported.
     if (projectType && !fromFlags.projectType && !registry.findType(projectType) && !closest(projectType, registry.types.keys())) {
       context.idea = `${context.idea}\n\n## Project Type\n\n${projectType}`.trim();
       context.projectType = "";
+      const isType = ({ field }: Reading["understood"][number]) => field === "Project Type";
+      idea.notUsed.push(...idea.understood.filter(isType).map(({ heading }) => ({ section: heading, text: projectType })));
+      idea.understood = idea.understood.filter((item) => !isType(item));
     }
-    return context;
+    return { context, idea };
   }
-  return CONTEXT_FLAGS.some((key) => values[key] !== undefined) ? mergeContext(emptyContext(), fromFlags) : null;
+  return CONTEXT_FLAGS.some((key) => values[key] !== undefined) ? { context: mergeContext(emptyContext(), fromFlags), idea: null } : null;
 }
 
 async function readIdea(io: Io, file: string): Promise<string> {

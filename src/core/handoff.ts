@@ -45,7 +45,8 @@ function readingOrder(input: HandoffInput): string {
   const files = [
     ...(input.hasContext ? [`\`${input.docsPath}/${input.contextFile}\`: the source of truth`] : []),
     ...(input.hasQuestions ? [`\`${input.docsPath}/${input.questionsFile}\`: what is still undecided`] : []),
-    ...input.audit.documents.filter((doc) => doc.file).map((doc) => `\`${input.docsPath}/${doc.file}\`: ${doc.title}`)
+    // An optional document that nobody filled in has nothing to say.
+    ...input.audit.documents.filter((doc) => doc.file && (doc.required || !doc.sections.every((section) => section.status === "empty"))).map((doc) => `\`${input.docsPath}/${doc.file}\`: ${doc.title}`)
   ];
   return files.length ? files.map((file, index) => `${index + 1}. ${file}`).join("\n") : "No planning documents exist yet.";
 }

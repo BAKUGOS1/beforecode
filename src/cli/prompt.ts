@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { BeforeCodeError } from "../errors.js";
 import { parseList, type ProjectContext } from "../core/context.js";
 import type { Registry } from "../core/pack.js";
+import { isUnknown } from "../core/placeholder.js";
 import type { Io } from "./command.js";
 
 export async function askForContext(io: Io, registry: Registry, defaults: ProjectContext): Promise<ProjectContext> {
@@ -13,7 +14,8 @@ export async function askForContext(io: Io, registry: Registry, defaults: Projec
   closed.catch(() => undefined);
   const ask = async (label: string, fallback = "") => {
     const answer = await Promise.race([terminal.question(`${label}${fallback ? ` [${fallback}]` : ""}: `), closed]);
-    return answer.trim() || fallback;
+    // "Not sure" is the same as pressing Enter.
+    return isUnknown(answer) ? fallback : answer.trim();
   };
 
   const askType = async () => {

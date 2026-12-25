@@ -158,7 +158,7 @@ function auditSection(section: Section, known: KnownText): SectionStatus {
   });
 
   const text = own.join(" ");
-  if (!placeholder && /^\W*(?:n\/a|not applicable|not needed|none)\b/i.test(text)) return "done";
+  if (!placeholder && /^\W*(?:n\/a|not applicable|not needed|none)\b(?!\s*\?)/i.test(text)) return "done";
   const letters = words(text).join("").length;
   if (letters < 2) return hasHeading ? "partial" : "empty";
 
