@@ -4,8 +4,8 @@ import { COMMANDS } from "./commands/index.js";
 
 export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
   json: { type: "boolean", description: "Print the result as JSON" },
-  help: { type: "boolean", description: "Show help" },
-  version: { type: "boolean", description: "Show the version" }
+  help: { type: "boolean", description: "Show help (also -h)" },
+  version: { type: "boolean", description: "Show the version (also -v)" }
 };
 
 function table(rows: [string, string][]): string[] {
@@ -43,7 +43,7 @@ export function commandHelp(command: Command): string[] {
     `  ${command.usage}`,
     "",
     "Options:",
-    ...table(optionRows({ ...command.options, json: GLOBAL_OPTIONS.json!, help: GLOBAL_OPTIONS.help! })),
+    ...table(optionRows({ ...command.options, ...GLOBAL_OPTIONS })),
     "",
     "Examples:",
     ...command.examples.map((example) => `  ${example}`)

@@ -502,18 +502,21 @@ function restore(text: string): string {
   return text.replaceAll("&lt;!--", "<!--").replaceAll("--&gt;", "-->");
 }
 
+/** One heading with its value for each field. parseIdeaDocument() reads it back. */
+export function renderFields(context: ProjectContext): string {
+  return FIELDS.map(({ key, title }) => {
+    const value = context[key];
+    return `## ${title}\n\n${Array.isArray(value) ? formatList(value) : formatText(value)}`;
+  }).join("\n\n");
+}
+
 export function renderContextDocument(context: ProjectContext): string {
   const parts = [
     "# Project Context",
-    "This file is the source of truth. Edit it, then run `npx beforecode sync` to update the other documents."
-  ];
-  for (const field of FIELDS) {
-    const value = context[field.key];
-    parts.push(`## ${field.title}`, Array.isArray(value) ? formatList(value) : formatText(value));
-  }
-  parts.push(
+    "This file is the source of truth. Edit it, then run `npx beforecode sync` to update the other documents.",
+    renderFields(context),
     `## ${RULE_TITLE}`,
     "Do not invent product details. If something is not decided, leave it as TBD or add it to the open questions."
-  );
+  ];
   return `${parts.join("\n\n")}\n`;
 }

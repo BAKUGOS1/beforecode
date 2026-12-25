@@ -1,11 +1,15 @@
-/** Packs the package, installs it in an empty project and uses it like a new user would. */
+/**
+ * Packs the package, installs it in an empty project and uses it like a new user would.
+ * With a folder as argument the tested package stays there, so a release can publish that file.
+ */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const root = process.cwd();
 const project = mkdtempSync(join(tmpdir(), "beforecode-package-"));
+const target = process.argv[2] ? resolve(process.argv[2]) : project;
 // npm is a script on Windows, so run its JavaScript with Node instead of going through a shell.
 const npmCli = process.env.npm_execpath;
 if (!npmCli) throw new Error("Run this with: npm run verify:package");
@@ -18,13 +22,14 @@ const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], {
 });
 
 try {
-  const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--ignore-scripts", "--pack-destination", project], root));
+  mkdirSync(target, { recursive: true });
+  const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--ignore-scripts", "--pack-destination", target], root));
   for (const { path } of files) {
     if (/^(src|tests|scripts|\.github)\//.test(path) || /(^|\/)\.env/.test(path)) throw new Error(`Should not be published: ${path}`);
   }
 
   writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n');
-  npm(["install", `./${filename}`, "--no-audit", "--no-fund", "--offline"], project);
+  npm(["install", join(target, filename), "--no-audit", "--no-fund", "--offline"], project);
 
   const bin = join(project, "node_modules", "beforecode", "bin", "beforecode.js");
   const run = (expected, ...args) => {

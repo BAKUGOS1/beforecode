@@ -1,6 +1,7 @@
-import { join } from "node:path";
+import { stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { BeforeCodeError } from "../errors.js";
-import { CONFIG_FILE, insideProject, readOptional, type FileChange } from "./files.js";
+import { CONFIG_FILE, chosenFolder, readOptional, type FileChange } from "./files.js";
 
 export const CONFIG_SCHEMA = 1;
 
@@ -21,6 +22,15 @@ export interface LoadedConfig {
 
 /** Keys that v0.2 wrote and that went stale as soon as a document was added or renamed. */
 const RETIRED = ["documents", "context", "version", "workflow"];
+
+/** The nearest folder with settings, from here upwards. The search never leaves a Git repository. */
+export async function findProjectRoot(cwd: string): Promise<string | null> {
+  const has = async (folder: string, name: string) => (await stat(join(folder, name)).catch(() => null)) !== null;
+  for (let folder = resolve(cwd); ; folder = dirname(folder)) {
+    if (await has(folder, CONFIG_FILE)) return folder;
+    if ((await has(folder, ".git")) || dirname(folder) === folder) return null;
+  }
+}
 
 export async function loadConfig(cwd: string): Promise<LoadedConfig> {
   const raw = await readOptional(join(cwd, CONFIG_FILE));
@@ -43,11 +53,13 @@ export async function loadConfig(cwd: string): Promise<LoadedConfig> {
   const text = (value: unknown, key: string): string | null => {
     if (value === undefined || value === null || value === "") return null;
     if (typeof value !== "string") throw invalid(`"${key}" must be text`);
+    if (value.includes("\0")) throw invalid(`"${key}" contains a character that cannot be used`);
     return value;
   };
   if (packs !== undefined && !(Array.isArray(packs) && packs.every((item) => typeof item === "string" && item.trim()))) {
     throw invalid(`"packs" must be a list of paths or package names`);
   }
+  if (packs?.some((item) => item.includes("\0"))) throw invalid(`"packs" contains a character that cannot be used`);
   for (const key of RETIRED) delete extra[key];
 
   return {
@@ -55,7 +67,7 @@ export async function loadConfig(cwd: string): Promise<LoadedConfig> {
     config: {
       projectName: text(projectName, "projectName"),
       projectType: text(projectType, "projectType"),
-      docsPath: insideProject(cwd, text(docsPath, "docsPath") ?? "docs", `"docsPath" in ${CONFIG_FILE}`),
+      docsPath: chosenFolder(cwd, text(docsPath, "docsPath") ?? "docs", `"docsPath" in ${CONFIG_FILE}`),
       packs: (packs as string[] | undefined) ?? [],
       extra
     }
@@ -78,7 +90,7 @@ export function configChange(config: Config, raw: string | null): FileChange[] {
     2
   )}\n`;
   if (raw?.replaceAll("\r\n", "\n") === content) return [];
-  return [{ path: CONFIG_FILE, content, action: raw === null ? "create" : "update" }];
+  return [{ path: CONFIG_FILE, content, action: raw === null ? "create" : "update", expected: raw ?? undefined }];
 }
 
 function invalid(reason: string): BeforeCodeError {

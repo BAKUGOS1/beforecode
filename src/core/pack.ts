@@ -44,6 +44,14 @@ export type PackManifest = Omit<Pack, "templates"> & { templates: Omit<TemplateS
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
+/** Names that Windows keeps for devices, with any ending. */
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+/** True when a file or folder name works on every system, so a plan can move between them. */
+export function isPortableName(name: string): boolean {
+  return !DEVICE.test(name) && !/[<>:"\\/|?*\0-\x1f]|[. ]$/.test(name);
+}
+
 export const TEMPLATE_VARIABLES = ["projectName", "projectType"];
 export const TEMPLATE_BLOCKS = [
   "idea", "problem", "users", "features", "features-table", "out-of-scope", "tech", "ai-mode", "deadline"
@@ -94,6 +102,7 @@ export function parseManifest(input: unknown, source: string): PackManifest {
     const aliases = list(spec.aliases, `${path}.aliases`);
     for (const candidate of [file, ...aliases]) {
       if (candidate && !FILE.test(candidate)) problems.push(`"${path}": "${candidate}" must be a plain .md file name`);
+      else if (candidate && !isPortableName(candidate)) problems.push(`"${path}": "${candidate}" is a name that Windows keeps for itself`);
       const owner = files.get(candidate.toLowerCase());
       if (owner && owner !== key) problems.push(`"${path}": "${candidate}" is already used by "${owner}"`);
       files.set(candidate.toLowerCase(), key);

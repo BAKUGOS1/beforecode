@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { BeforeCodeError } from "../../errors.js";
-import { CONTEXT_FILE, contextGaps, emptyContext, mergeContext, parseIdeaDetails, parseList, type ParsedIdea, type ProjectContext } from "../../core/context.js";
+import { CONTEXT_FILE, contextGaps, emptyContext, mergeContext, parseIdeaDetails, parseList, renderFields, type ParsedIdea, type ProjectContext } from "../../core/context.js";
 import { headingKey } from "../../core/markdown.js";
 import type { Registry } from "../../core/pack.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
@@ -32,21 +32,31 @@ export const start: Command = {
     type: OPTIONS.type,
     docs: OPTIONS.docs,
     pack: OPTIONS.pack,
+    here: OPTIONS.here,
     force: OPTIONS.force,
     "dry-run": OPTIONS["dry-run"]
   },
   examples: ["beforecode start", "beforecode start --from idea.md", 'beforecode start --idea "CRM for small teams" --type crm'],
+  plan: "new",
 
   async run(input) {
     const { values, io } = input;
-    const project = await openProject(input);
+    let project = await openProject(input);
     const write = { force: values.force === true, dryRun: values["dry-run"] === true };
     // Stop before asking ten questions when the answers could not be saved.
-    if (project.hasContext && !write.force) await project.start(emptyContext(), write);
+    await project.start(emptyContext(), { ...write, dryRun: true });
 
     const given = await readContext(input, project.registry);
-    const context = given?.context ?? (await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values));
-    const result = await project.start(context, write);
+    const answers = given ? null : await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values);
+    let result;
+    try {
+      // The questions take minutes, and files can change in that time, so they are read again.
+      if (answers) project = await openProject(input);
+      result = await project.start(answers ?? given!.context, write);
+    } catch (error) {
+      if (answers) io.stdout.write(`\nYour answers could not be saved. Copy them into a file such as idea.md, and add --from idea.md to the command next time:\n\n${renderFields(answers)}\n\n`);
+      throw error;
+    }
 
     const reading = given?.idea ? { ...given.idea, missing: contextGaps(result.context) } : null;
     const lines = [`Project: ${result.context.projectName}`, `Type: ${project.registry.type(result.context.projectType).label}${guessNote(result.detection, result.dryRun, project.path(CONTEXT_FILE))}`, "", ...readingReport(reading, text(values, "idea") === undefined), ...writeReport(result)];

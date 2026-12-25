@@ -9,12 +9,13 @@ export const score: Command = {
   options: { type: OPTIONS.type, docs: OPTIONS.docs, "min-score": OPTIONS["min-score"] },
   examples: ["beforecode score", "beforecode score --json"],
   async run(input) {
-    const audit = (await openProject(input)).audit();
+    const project = await openProject(input);
+    const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
     const areas = Object.entries(audit.categories).map(([name, value]) => `${name[0]!.toUpperCase()}${name.slice(1)}: ${value}%`);
     return {
-      text: [`Readiness of ${audit.label}`, "", ...areas, "", `Overall: ${audit.score}%`, verdict(audit), ...lines],
-      data: auditData(audit),
+      text: [`Readiness of ${audit.label}`, "", ...areas, "", `Overall: ${audit.score}%`, verdict(project, audit), ...lines],
+      data: auditData(project, audit),
       exitCode
     };
   }
