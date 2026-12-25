@@ -1,7 +1,7 @@
 import { BULLET, CONTEXT_FILE, SENTENCE, UNKNOWN, contextTitle, formatText, isSettled, parseContextDocument, parseListSection, setContextField, type ProjectContext } from "./context.js";
 import { appendText } from "./blocks.js";
 import { RULE, headingKey, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
-import { isDecided, isOpenReply, isUnknown, startsUndecided } from "./placeholder.js";
+import { isOpenReply, isUnknown, startsUndecided } from "./placeholder.js";
 import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
@@ -243,12 +243,9 @@ export function parseQuestions(markdown: string, context: ProjectContext | null 
   });
 }
 
-/**
- * An answer that leaves something open is no decision, so no other document may show it as one.
- * When the person has ticked the question, the answer is final, whatever it looks like.
- */
-function decidedAnswer({ answer, gap, answered, byContext }: ParsedQuestion): string | null {
-  return gap === "open" && (!answered || byContext) ? null : answer;
+/** An answer that leaves something open is no decision, so no other document may show it as one. */
+function decidedAnswer({ answer, gap }: ParsedQuestion): string | null {
+  return gap === "open" ? null : answer;
 }
 
 /**
@@ -308,7 +305,8 @@ const REFERENCES = [
   /^\[[^\]]*\]\([^)]*\)\W*$/
 ];
 
-function findGap(own: Line[], { spec, value }: ParsedQuestion, answer: string): ParsedQuestion["gap"] {
+/** When the person has ticked the question, "maybe React" is final. A "yes" still says nothing. */
+function findGap(own: Line[], { spec, value, answered, byContext }: ParsedQuestion, answer: string): ParsedQuestion["gap"] {
   const { label, rows } = answerText(own);
   const field = spec?.field;
   const isBulleted = Array.isArray(value) && rows.some((line) => BULLET.test(line.text));
@@ -318,11 +316,13 @@ function findGap(own: Line[], { spec, value }: ParsedQuestion, answer: string): 
   const hasUnknown = pieces.some((text) => text.trim() && isUnknown(text));
   const isProse = field === "idea" || field === "problem";
   const isEmpty = (text: string) => field !== undefined && (SAYS_NOTHING.test(text) || (NONE.test(text) && field !== "outOfScope" && field !== "tech"));
-  return hasUnknown || [Array.isArray(value) ? value : answer].flat().some((text) => isOpenReply(text, isProse) || isEmpty(text)) ? "open" : null;
+  const texts = [Array.isArray(value) ? value : answer].flat();
+  const isFinal = answered && !byContext;
+  return texts.some(isEmpty) || (!isFinal && (hasUnknown || texts.some((text) => isOpenReply(text, isProse)))) ? "open" : null;
 }
 
 function isSameValue(saved: string | string[], answer: string | string[] | null): boolean {
-  const key = (value: string | string[]) => [value].flat().filter(isDecided).map((item) => squash(item).toLowerCase()).sort().join("\n");
+  const key = (value: string | string[]) => [value].flat().map((item) => squash(item).toLowerCase()).sort().join("\n");
   return answer !== null && key(saved) === key(answer);
 }
 
@@ -396,7 +396,12 @@ export function settleQuestions(markdown: string, context: ProjectContext, moved
         tick(line);
         // "Answer: TBD, ask Ravi" keeps its note, also one line below, so the tick itself has to say where it came from.
         if (label && isUnknown(label[2]!) && start === end) lines[answerLine!]!.text = `${label[1]} ${POINTER}`;
-        else lines[line]!.text = lines[line]!.text.replace(MARK, "<!-- question:$1 by-context -->");
+        else {
+          // Files from v0.2 have no comment. Without one, the open answer below this tick would look final.
+          const own = lines[line]!.text;
+          const mark = `<!-- question:${spec.id} by-context -->`;
+          lines[line]!.text = MARK.test(own) || question.answer === null ? own.replace(MARK, mark) : `${own.trimEnd()} ${mark}`;
+        }
         settled.push(text);
       }
     } else if (answered && answer === null && (byContext || label?.[2]!.trim() === POINTER)) {

@@ -37,7 +37,7 @@ test("an answer that tells the product to ask is a decision, and a tick makes an
     const [found] = parseQuestions(question("metric", answer));
     assert.deepEqual([found!.answered, found!.answer], [true, answer]);
   }
-  for (const answer of ["ask the client about it", "Ask our project lead", "I will ask Ravi which one is cheaper", "Yet to be decided"]) assert.equal(parseQuestions(question("metric", answer))[0]!.answered, false, answer);
+  for (const answer of ["ask the client about it", "Ask our project lead", "Ask Ravi about the target", "Ask Ravi and Priya", "Ask Ravi on Monday", "Ask Ravi, he knows", "ask the client which colour they want", "Ask my CA how long bills are kept", "I will ask Ravi which one is cheaper", "Yet to be decided"]) assert.equal(parseQuestions(question("metric", answer))[0]!.answered, false, answer);
   const ticked = question("metric", "maybe 50 a week", "x");
   assert.deepEqual([parseQuestions(ticked)[0]!.answer, collectAnswers(ticked).get("metric")], ["maybe 50 a week", "maybe 50 a week"]);
 });
@@ -59,7 +59,38 @@ test("a bold line below a label is part of its value, unless it names a part", (
   assert.deepEqual(apart.notUsed.map((item) => item.section), ["Users"]);
 });
 
+test("a bold line above its text is a heading, like the bold headings around it", () => {
+  const bold = parseIdeaDetails("**Problem**\nPeople forget to pay\n**every month**\n**Solution**\nAn app that reminds them\n**Users**\nShop owners\n**Budget**\n5000 rupees\n");
+  assert.equal(bold.context.problem, "People forget to pay\n**every month**");
+  assert.deepEqual(bold.context.users, ["Shop owners"]);
+  assert.match(bold.context.idea, /\*\*Solution\*\*\nAn app that reminds them\n[^]*\*\*Budget\*\*\n5000 rupees/);
+  assert.deepEqual(parseIdeaDocument("**Users**\n\n**Notes**\nKeep it cheap\n").users, []);
+  const stacked = parseIdeaDetails("**Users**\n**Shop owner**\n**Helper**\n");
+  assert.deepEqual([stacked.context.idea, stacked.notUsed[0]!.section], ["**Users**\n**Shop owner**\n**Helper**", "Users"]);
+  const plain = parseIdeaDocument("Users:\nShop owners\n**Budget**\n5000\n");
+  assert.deepEqual([plain.users, plain.idea], [["Shop owners"], "**Budget**\n5000"]);
+});
+
+test("a ticked answer is final, and sync never drops a part of it", () => {
+  const features = parseContextDocument("## MVP Features\n\n- Login\n");
+  const ticked = question("features", "Login, PDF bill, not sure", "x");
+  assert.equal(settleQuestions(ticked, features).content, ticked);
+  assert.match(moveAnswers("## MVP Features\n\n- Login\n", ticked).notes.join(), /not in the same way/);
+  const tech = moveAnswers("# C\n", question("tech", "maybe React", "x"));
+  assert.deepEqual([parseContextDocument(tech.content).tech, tech.notes], [["maybe React"], []]);
+  assert.equal(parseQuestions(question("features", "yes", "x"))[0]!.answer, null, "nobody can build a yes");
+
+  // A file from 0.2 has no comments, so the tick of sync has to add one.
+  const old = "- [ ] Which features are mandatory for the first launch?\n  - Answer: chat, not sure\n";
+  const settled = settleQuestions(old, features).content;
+  assert.match(settled, /^- \[x\] Which features [^\n]*<!-- question:features by-context -->\n/);
+  assert.equal(parseQuestions(settled, features)[0]!.answer, null);
+  assert.equal(settleQuestions(settled, features).content, settled);
+});
+
 test("a roadmap that also names the first version is not called 'later'", () => {
+  for (const line of ["After the MVP:\n- pay online", "- Phase 2: pay after the first release is live", "- v1.1: export", "- Phase 10: pay"]) assert.equal(withoutPostponed(`Billing app.\n\n## Roadmap\n\n${line}`).now, "Billing app.", line);
+  for (const line of ["1. MVP: login", "| v1 | login |", "- Login (phase 1)", "### Phase 1\n\nlogin", "- **Phase 1** login", "- Now: login", "First release - login"]) assert.equal(withoutPostponed(`Billing app.\n\n## Roadmap\n\n${line}`).later, "", line);
   const roadmap = "Billing app.\n\n## Roadmap\n\n- Phase 1: login\n- Phase 2: pay";
   assert.deepEqual(withoutPostponed(roadmap), { now: roadmap, later: "" });
   assert.equal(withoutPostponed("Billing app.\n\n## Roadmap\n\n- Phase 2: pay\n- v1.1: export").now, "Billing app.");

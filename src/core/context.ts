@@ -304,11 +304,15 @@ function splitLater(lines: Line[]): { now: Line[]; later: Group[] } {
   return { now, later };
 }
 
+const STEP_ONE = "(?:phase|version|release|milestone|step|v) ?(?:1|one|i)";
+/** "- Phase 1: login", "| v1 | login |" and "- Login (phase 1)", but not "After the MVP" or "when the first release is live". */
+const FIRST_STEP = new RegExp(`(?:^[^\\p{L}\\p{N}]*(?:\\d+[.)]\\s[^\\p{L}\\p{N}]*)?|[(|:–—]\\s*|\\s-\\s+)(?:${STEP_ONE}(?![\\p{L}\\p{N}]|\\.\\d)|(?:the )?(?:first|this) (?:version|release|phase)|mvp|now)(?=[*_]*\\s*(?:$|[:|),.–—-]))|^[^\\p{L}\\p{N}]*${STEP_ONE}[*_]* [\\p{L}(]`, "iu");
+
 /** True when a roadmap also says what comes now, such as "Phase 1: login". */
 function namesFirstVersion(lines: Line[], start: number, level: number): boolean {
   for (let index = start + 1; index < lines.length; index += 1) {
     if ((parseHeading(lines[index]!)?.level ?? 9) <= level) return false;
-    if (/\b(?:(?:phase|version|release|milestone|step|v) ?(?:1|one|i)(?![\w.]*\d)|(?:first|this) (?:version|release|phase)|mvp)\b|^\W*now\b/i.test(lines[index]!.text)) return true;
+    if (FIRST_STEP.test(lines[index]!.text)) return true;
   }
   return false;
 }
@@ -492,6 +496,7 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
     const indented = line.code || /^\s/.test(line.text);
     const isItem: boolean = indented || BULLET.test(line.text) || splitRow(line.text) !== null || (isGrouped && hasList && !gap && isBoldText(line));
     if (!(hasList && indented) && endsLabel(line, isList)) break;
+    if (startsBoldPart(line, label) && (label.alone || (isList && hasText && !isGrouped))) break;
     if (label.bullet && !indented) break;
     if (!label.bullet) {
       // "Users:" followed by an empty line is often just not filled in, but "**Users:**" is a heading.
@@ -506,6 +511,15 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
   // Several lines of prose below "Users:" are a story, not a list of users.
   const isStory = field?.list && !label.value && !hasList && end - start > 1 && lines.slice(start, end).some((line) => SENTENCE.test(line.text));
   return isStory ? null : end;
+}
+
+/**
+ * When "**Problem**" stands above its text, the next bold line is a heading too, although nobody knows its name.
+ * "**every month**" below "**Problem**" starts with a small letter, so it only goes on with the sentence.
+ */
+function startsBoldPart(line: Line, label: Label): boolean {
+  const next = readLabel(line);
+  return next?.alone === true && !(/^\p{Lu}/u.test(label.title) && /^\p{Ll}/u.test(next.title));
 }
 
 /** A heading, a line of dashes or the next "Label: value" ends the text of a label. */
@@ -535,10 +549,10 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
     // "- Security: locks the door" can be one item of a list, so a question needs a label of its own.
     const isKnown = label !== null && (namesPart(label.title) || (!label.bullet && findQuestion(label.title) !== undefined));
     const end = isKnown ? labelEnd(lines, index + 1, label) : null;
-    // "Users:" above an empty line and "**Shop owner**" has a value that nobody can cut out safely, so all of it stays in the idea.
+    // "Users:" above an empty line and "**Shop owner**", or "**Users**" right above it, has a value that nobody can cut out safely, so all of it stays in the idea.
     let below = index + 1;
     if (label?.value === "" && end === below) while (below < lines.length - 1 && !lines[below]!.text.trim()) below += 1;
-    const isCutOff = label?.value === "" && end === index + 1 && below < lines.length && isBoldText(lines[below]!);
+    const isCutOff = label?.value === "" && end === index + 1 && (!label.alone || below === end) && below < lines.length && isBoldText(lines[below]!);
     if (!label || end === null || isCutOff) {
       rest.push(lines[index]!);
       index += 1;

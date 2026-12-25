@@ -123,8 +123,10 @@ export function isDecided(value: string): boolean {
 
 /** What may follow "ask Ravi" or "ask the client". "Ask the user before it deletes anything" is a real answer. */
 const ASK_END = "(?: (?:about|for) (?:it|this|that|these|them)| first| again| later| today| tomorrow| to (?:check|confirm|decide))?[.!\\s]*$";
-const REMINDER = new RegExp(`^(?:(?:(?:[Ii]|[Ww]e)(?:['’]ll| will| need to| have to)|[Nn]eed to|[Hh]ave to|[Ww]ill) ask \\p{Lu}\\p{Ll}|[Aa]sk \\p{Lu}\\p{Ll}+(?: \\p{Lu}\\p{Ll}+)?${ASK_END}|[Pp]ending[.!\\s]*$)`, "u");
-const ASK_SOMEONE = new RegExp(`^ask (?:my|our|the) [\\p{L}\\p{N}-]+(?: (?!about|for|first|again|later|today|tomorrow|to )[\\p{L}\\p{N}-]+)?${ASK_END}`, "iu");
+/** "Ask Ravi about the target" is open too. "Ask Claude a question" is not. */
+const ASK_ABOUT = "(?:\\s*[,(]| (?:and|or|about|for|which|what|how|when|whether|if|who|why|on|next)(?![\\p{L}\\p{N}]))";
+const REMINDER = new RegExp(`^(?:(?:(?:[Ii]|[Ww]e)(?:['’]ll| will| need to| have to)|[Nn]eed to|[Hh]ave to|[Ww]ill) ask \\p{Lu}\\p{Ll}|[Aa]sk \\p{Lu}\\p{Ll}+(?: \\p{Lu}\\p{Ll}+)?(?:${ASK_END}|${ASK_ABOUT})|[Pp]ending[.!\\s]*$)`, "u");
+const ASK_SOMEONE = new RegExp(`^ask (?:my|our|the) [\\p{L}\\p{N}-]+(?: (?!about|for|first|again|later|today|tomorrow|to )[\\p{L}\\p{N}-]+)?${ASK_END}|^ask (?:(?:my|our) [\\p{L}\\p{N}-]+|the (?:boss|client|designer|developer|manager|owner|team))${ASK_ABOUT}`, "iu");
 const DOUBT = /^(?:(?:i|we)(?:['’](?:m|re|ve)| am| are| have)?\s+)?(?:still\s+)?(?:not (?:yet )?(?:sure|decided|known|clear)|unsure|undecided|(?:don['’]?t|do not) know|(?:haven['’]?t|have not) decided|no idea|(?:need|have) to (?:ask|decide|check)|will (?:ask|decide)|maybe)(?![\p{L}\p{N}])/iu;
 
 /**
