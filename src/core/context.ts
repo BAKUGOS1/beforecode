@@ -1,4 +1,5 @@
 import {
+  RULE,
   closeFence,
   demoteHeadings,
   headingKey,
@@ -86,18 +87,19 @@ export function isSettled(value: string | string[]): boolean {
   return Array.isArray(value) ? value.some(isDecided) : isDecided(value);
 }
 
-/** Splits at commas, but not inside brackets, and drops a joining "and". */
+/** Splits at commas, but not inside brackets or numbers such as 1,000, and drops a joining "and". */
 function splitCommas(text: string): string[] {
   // "TBD, ask Ravi" is one open point, not a feature called "ask Ravi".
   if (!isDecided(text)) return [text];
   const items = [""];
   let depth = 0;
-  for (const char of text) {
+  [...text].forEach((char, index, all) => {
+    const isNumber = /\d/.test(all[index - 1] ?? "") && /\d/.test(all[index + 1] ?? "");
     if (/[([{]/.test(char)) depth += 1;
     else if (/[)\]}]/.test(char)) depth = Math.max(0, depth - 1);
-    if (char === "," && depth === 0) items.push("");
+    if (char === "," && depth === 0 && !isNumber) items.push("");
     else items[items.length - 1] += char;
-  }
+  });
   return items.map((item, index) => (index ? item.replace(/^\s*and\s+/i, "") : item));
 }
 
@@ -110,7 +112,10 @@ export function parseList(value: string): string[] {
   return cleanList(value.split("\n").flatMap(splitCommas));
 }
 
-const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+export const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+
+/** Text with a full stop is prose, so its commas do not separate items. */
+export const SENTENCE = /[.!?।](?:\s|$)/;
 
 /**
  * Reads the list a person wrote below a heading: bullets, a table, sub-headings, or plain text.
@@ -129,7 +134,7 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
       const bullet = BULLET.exec(line.replaceAll("\t", "    "));
       const last = items.at(-1);
       // A heading or a line of dashes ends the list item above it, also without a blank line.
-      const isBreak = parseHeading({ text: line, code: false }) !== null || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line);
+      const isBreak = parseHeading({ text: line, code: false }) !== null || RULE.test(line);
       if (isBreak) rest.push(line);
       else if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
       else if (bullet) {
@@ -165,7 +170,7 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
   }
 
   const paragraphs = text.map((line) => line.text).join("\n").split(/\n\s*\n/);
-  return result(paragraphs.flatMap((paragraph) => (/[.!?](?:\s|$)/.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
+  return result(paragraphs.flatMap((paragraph) => (SENTENCE.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
 const COLUMN_NAMES: Record<ListField, RegExp> = {

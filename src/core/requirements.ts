@@ -43,20 +43,26 @@ export interface RequirementRow extends Requirement {
   untouched: boolean;
 }
 
-/** Reads the rows below the first divider. Without one, every row is read with the usual columns. */
-export function readTable(lines: string[]): { header: string[]; divider: number; columns: RequirementColumns; rows: RequirementRow[] } {
+/**
+ * Reads the rows below the heading row. `head` and `divider` are -1 when the person deleted that line.
+ * Without a heading, every row is read with the usual columns.
+ */
+export function readTable(lines: string[]): { header: string[]; head: number; divider: number; columns: RequirementColumns; rows: RequirementRow[] } {
   const divider = lines.findIndex(isDividerRow);
-  const header = (divider > 0 ? splitRow(lines[divider - 1]!) : null) ?? COLUMNS;
+  const top = divider === -1 ? lines.findIndex((line) => splitRow(line) !== null) : divider - 1;
+  const cells = splitRow(lines[top] ?? "");
+  const head = cells && (divider !== -1 || isRequirementHeader(cells)) ? top : -1;
+  const header = splitRow(lines[head] ?? "") ?? COLUMNS;
   const columns = requirementColumns(header);
   const rows = lines.flatMap((line, index) => {
-    const cells = index > divider && !isDividerRow(line) ? splitRow(line) : null;
+    const cells = index > Math.max(head, divider) && !isDividerRow(line) ? splitRow(line) : null;
     if (!cells) return [];
     const cell = (column: number) => restore((cells[column] ?? "").replaceAll("\\|", "|"));
     const untouched = cells.every((value, column) =>
       isUnknown(value) || (column !== columns.text && (value === "Must" || /^FR-\d+$/i.test(value))));
     return [{ id: cell(columns.id), text: cell(columns.text), priority: cell(columns.priority), criteria: cell(columns.criteria), line: index + 1, untouched }];
   });
-  return { header, divider, columns, rows };
+  return { header, head, divider, columns, rows };
 }
 
 /**
@@ -88,30 +94,26 @@ export function isSettledPriority(priority: string): boolean {
   return /^(?:won['’]?t|later|out)(?![\p{L}\p{N}])/iu.test(plainLine(priority).trim());
 }
 
-/** Words that add a detail: "Login" and "Login with a phone code", but not "Login" and "Login history". */
-const DETAIL = /^(?:\s*[:,;(]|\s+(?:[-–—]|(?:with|without|by|via|using|for|in|on|from|to|and|as|at|through)\b))/i;
+/** Words that add a detail: "Login" and "Login with a phone code", but not "Login and payments". */
+const DETAIL = /^(?:\s*[:(]|\s+(?:[-–—]|(?:with|without|by|via|using|for|in|on|from|to|as|at|through)\b))/i;
 
 /**
- * True when one text is clearly a new wording of the other. A swapped word is not enough:
- * "Import data" and "Export data" look alike, but the criteria of one are wrong for the other.
+ * True when one text is clearly a new wording of the other: the same words in the same order.
+ * A swapped, moved or extra word is not enough, because the criteria of "Convert PDF to Word"
+ * are wrong for "Convert Word to PDF".
  */
 export function isRewording(before: string, after: string): boolean {
   const [short, long] = [before, after].map((text) => text.toLowerCase()).sort((a, b) => a.length - b.length) as [string, string];
   if (long.startsWith(short) && DETAIL.test(long.slice(short.length))) return true;
-  const [few, many] = [words(short), words(long)].sort((a, b) => a.length - b.length) as [string[], string[]];
-  if (!few.length) return false;
-  if (few.join("") === many.join("")) return true;
-  const left = [...many];
-  const allFound = few.every((word) => {
-    const index = left.findIndex((other) => isSameWord(word, other));
-    if (index !== -1) left.splice(index, 1);
-    return index !== -1;
-  });
-  return allFound && few.length / many.length >= 2 / 3;
+  const [a, b] = [words(short), words(long)];
+  if (a.length && a.join("") === b.join("")) return true;
+  const [left, right] = [a, b].map((all) => all.filter((word) => !/^(?:an?|the)$/.test(word))) as [string[], string[]];
+  return left.length > 0 && left.length === right.length && left.every((word, index) => isSameWord(word, right[index]!));
 }
 
-/** Allows a plural and, in longer words, one typing mistake. */
+/** Allows a plural and, in longer words, two swapped letters. One other letter can be another word: contact, contract. */
 function isSameWord(a: string, b: string): boolean {
   if (a === b || `${a}s` === b || `${b}s` === a) return true;
-  return Math.min(a.length, b.length) >= 6 && Math.max(a.length, b.length) <= 40 && editDistance(a, b) <= 1;
+  const sorted = (word: string) => [...word].sort().join("");
+  return a.length >= 6 && a.length <= 40 && sorted(a) === sorted(b) && editDistance(a, b) === 1;
 }

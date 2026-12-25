@@ -41,6 +41,9 @@ export function parseHeading(line: Line): { level: number; title: string } | nul
   return { level: marks[1]!.length, title: words.join(" ") };
 }
 
+/** A line of dashes, stars or underscores that separates two parts. */
+export const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+
 export interface Outline {
   title: string | null;
   /** Lines before the first level-2 heading, without the title line. */

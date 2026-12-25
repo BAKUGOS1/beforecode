@@ -103,8 +103,15 @@ test("a cleared requirements table comes back", () => {
   const full = table("Leads", "Reports");
   const cleared = full.replace(body(full), "");
   assert.equal(sync(cleared, "Leads", "Reports").content, full);
-  const headOnly = full.replace(/\| FR-.*\n/g, "");
-  assert.equal(sync(headOnly, "Leads", "Reports").content, full);
+  const noRows = full.replace(/\| FR-.*\n/g, "");
+  const headOnly = noRows.replace(/\|---.*\n/, "");
+  const blank = full.replace(/\| FR-.*\n/g, "|  |  |  |  |\n");
+  const reset = noRows.replace(/(\|---.*\n)/, "$1| FR-001 | TBD | Must | TBD |\n");
+  for (const text of [noRows, headOnly, blank, reset, headOnly.replace("Criteria |\n", "Criteria |\n|  |  |  |  |\n")]) assert.equal(sync(text, "Leads", "Reports").content, full);
+  const own = full.replace("| Leads | Must |", "| TBD | Should |").replace("| Reports |", "| TBD |");
+  assert.equal(sync(own, "Leads", "Reports").content, own, "a priority the person chose is not empty");
+  const noted = headOnly.replace("Criteria |\n", "Criteria |\nWe keep the list in the tracker.\n");
+  assert.equal(sync(noted, "Leads", "Reports").content, noted);
   const prose = full.replace(body(full), "We keep the list in the tracker.");
   assert.equal(sync(prose, "Leads", "Reports").content, prose);
 });
@@ -138,6 +145,34 @@ test("a row that is planned for later is not a conflict", () => {
     assert.deepEqual(sync(filled.replace("| Reports | Must", `| Reports | ${priority}`), "Login").notes, []);
   }
   assert.match(sync(filled, "Login").notes[0]!, /Reports/);
+});
+
+test("a reworded feature that is planned for later stays later", () => {
+  const filled = table("Login", "Book slot").replace("| Login | Must | TBD |", "| Login | Later | Code in 10 s |");
+  const { content, notes } = sync(filled, "Log in", "Book slot");
+  assert.match(content, /FR-001 \| Log in \| Later \| Code in 10 s/);
+  assert.doesNotMatch(content, /FR-003/);
+  assert.deepEqual(notes, ["renamed: Login -> Log in (FR-001 kept)"]);
+
+  // Another row that left the context long ago does not get in the way.
+  const older = sync(table("Login", "Reports").replace("| Reports | Must", "| Reports | Later"), "Login").content;
+  assert.deepEqual(sync(older, "Log in").notes, ["renamed: Login -> Log in (FR-001 kept)"]);
+
+  // The same edit next to a new feature is not guessed, but it is not silent either.
+  const both = sync(filled, "Log in", "Book slot", "Export");
+  assert.match(both.notes[0]!, /FR-001 Login\. New: FR-003 Log in, FR-004 Export/);
+
+  const two = table("Login: by phone", "Login with OTP").replaceAll("| Must |", "| Later |");
+  const unsure = sync(two, "Login");
+  assert.match(unsure.notes[0]!, /FR-001 Login: by phone, FR-002 Login with OTP\. New: FR-003 Login/);
+  assert.deepEqual(unsure.conflicts, []);
+  assert.deepEqual(sync(unsure.content, "Login").notes, []);
+});
+
+test("a deleted divider does not turn the heading into a requirement", () => {
+  const broken = table("Login").replace(/\|---.*\n/, "");
+  assert.deepEqual(readRequirements(broken).map((item) => item.text), ["Login"]);
+  assert.equal(sync(broken, "Login", "Export").content, table("Login", "Export"));
 });
 
 test("the same edit in the context and in a document does not freeze the block", () => {
@@ -218,10 +253,89 @@ test("answers in every written form are read as a person means them", () => {
   assert.equal(saved(answer, "# C\n\n## The problem\n\nTBD <!-- Asha knows -->\n").content, "# C\n\n## The problem\n\nClashes\n\nTBD <!-- Asha knows -->\n");
 });
 
+/** The context after one answer was moved, and the questions file as sync leaves it. */
+const move = (id: string, answer: string) => {
+  const questions = `- [ ] What? <!-- question:${id} -->\n${answer}\n\n## Next\n\nMore text\n`;
+  const moved = moveAnswers("# C\n", questions);
+  const saved = parseContextDocument(moved.content);
+  return { saved, notes: moved.notes, same: settleQuestions(questions, saved, moved.lines).content === questions, questions: settleQuestions(questions, saved, moved.lines).content };
+};
+
+test("an answer over several lines moves as one, or not at all", () => {
+  for (const [answer, problem] of [
+    ["  - Answer: Nobody sees who booked.\n  They fight every weekend.", "Nobody sees who booked.\nThey fight every weekend."],
+    ["  - Answer: Nobody sees who booked.\nThey fight every weekend.", "Nobody sees who booked.\nThey fight every weekend."],
+    ["  - Answer: Nobody sees who booked.\n\n  They fight every weekend.", "Nobody sees who booked.\n\nThey fight every weekend."]
+  ]) {
+    const { saved, notes, questions } = move("problem", answer!);
+    assert.deepEqual([saved.problem, notes], [problem, []]);
+    assert.equal(questions, "- [x] What? <!-- question:problem -->\n  - Answer: see 00-project-context.md\n\n## Next\n\nMore text\n");
+  }
+  for (const [id, answer] of [
+    ["features", "  - Answer: Login\n  - Reports\n  - Export"],
+    ["features", "  - Answer: Login\n  - [ ] Reports"],
+    ["features", "  - Answer: Login, reports, TBD"],
+    ["features", "  - Answer:\n    - Login\n    - TBD"],
+    ["features", "  - Answer: Login, book a\n    slot"],
+    ["problem", "  - Answer: Slots clash.\n\nMore about it here."],
+    ["problem", "  - Answer: Slots clash.\n  ### Why\n  Nobody knows."],
+    ["problem", "  - Answer: Slots clash.\n    <!-- from Asha -->\n    Nobody knows."]
+  ]) {
+    const { saved, notes, same } = move(id!, answer!);
+    assert.ok(same, answer);
+    assert.equal(notes.length, 1, answer);
+    assert.deepEqual([saved.features, saved.problem], [[], ""], answer);
+  }
+  assert.equal(move("problem", "  - Answer: Slots clash.\n\n---\n\nMy own text").saved.problem, "Slots clash.", "a line of dashes ends the question");
+});
+
+test("an answer that is not a decision leaves the field open", () => {
+  for (const [id, answer] of [
+    ["features", "Not sure yet, ask Ravi"], ["features", "Login, ask Ravi"], ["features", "No"], ["features", "None."], ["users", "I don’t know"], ["problem", "We haven't decided"], ["problem", "Need to ask Ravi"],
+    ["features", "See 04-prd.md, section 2"], ["features", "See the PRD"], ["features", "see the PRD, section 2"], ["features", "Same as Calendly, but simpler"], ["tech", "07-trd.md"], ["tech", "[TRD](07-trd.md)"], ["tech", "See 07-trd.md#stack"], ["tech", "`docs/07-trd.md`"]
+  ]) {
+    const { saved, notes, same } = move(id!, `  - Answer: ${answer}`);
+    assert.deepEqual([saved.features, saved.users, saved.tech, saved.problem, same, notes.length], [[], [], [], "", true, 1], answer);
+  }
+  assert.equal(move("problem", "  - Need to ask Ravi").notes.length, 1, "a file from v0.2 has no label");
+  assert.equal(move("problem", "  - Slots clash").saved.problem, "Slots clash");
+  assert.deepEqual(move("features", "  - Answer: See free slots, book a slot").saved.features, ["See free slots", "book a slot"]);
+  assert.deepEqual(move("features", "  - Answer:\n    - See free slots\n    - Ask questions").saved.features, ["See free slots", "Ask questions"]);
+  assert.deepEqual(move("tech", "  - Answer: Next.js, Node").saved.tech, ["Next.js", "Node"]);
+  assert.deepEqual(moveAnswers("## Tech\n\n- Node\n", "- [ ] What? <!-- question:tech -->\n  - Answer: see 07-trd.md\n").notes, []);
+});
+
+test("an undecided answer keeps the gap open and stays out of the build list", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--problem", "p", "--users", "residents");
+    await reply(box, "features", "Not sure yet, ask Ravi");
+    assert.match(await box.ok("sync"), /Please review:\n- docs\/01-open-questions\.md: .*still holds an open point/);
+    assert.deepEqual((await box.json("check")).contextGaps, ["MVP Features"]);
+    assert.doesNotMatch(await box.read(PRD), /Ravi/);
+  }));
+
+test("an answer in sentences stays whole", () => {
+  const prose = "Residents can see free slots, book one, and cancel it. The committee can block days.";
+  assert.deepEqual(move("features", `  - Answer: ${prose}`).saved.features, [prose]);
+  assert.deepEqual(move("users", "  - Answer: Residents, who live here, and the committee.").saved.users, ["Residents, who live here, and the committee."]);
+  assert.deepEqual(move("tech", "  Next.js, Postgres and Clerk.\n  Hosted on Vercel.").saved.tech, ["Next.js, Postgres and Clerk. Hosted on Vercel."]);
+  assert.deepEqual(move("features", "  - Answer: Handle 1,000 bookings a day, cancel a booking").saved.features, ["Handle 1,000 bookings a day", "cancel a booking"]);
+});
+
+test("a moved text keeps its paragraphs and nested lists", () => {
+  const text = "Three groups lose time.\n\nResidents:\n\n- book by phone\n  - often twice\n\nThe committee keeps a paper list.";
+  const { saved, questions } = move("problem", `  - Answer: ${text.replace(/\n(?=.)/g, "\n    ")}`);
+  assert.equal(saved.problem, text);
+  assert.match(questions, /Answer: see 00-project-context\.md\n\n## Next/);
+  assert.equal(move("problem", "  - Answer:\n\t\t- one\n\t\t\t- two").saved.problem, "- one\n    - two");
+});
+
 test("the same answer on both sides becomes a pointer", () => {
-  const questions = "- [ ] What? <!-- question:features -->\n  - Answer: export, Login\n  - my own note\n";
-  const settled = settleQuestions(questions, context({ features: ["Login", "Export"] }));
-  assert.equal(settled.content, "- [x] What? <!-- question:features -->\n  - Answer: see 00-project-context.md\n  - my own note\n");
+  const questions = "- [ ] What? <!-- question:features -->\n  - Answer: export, Login\n";
+  const settle = (text: string) => settleQuestions(text, context({ features: ["Login", "Export"] })).content;
+  assert.equal(settle(questions), "- [x] What? <!-- question:features -->\n  - Answer: see 00-project-context.md\n");
+  const more = `${questions}  - Reports\n`;
+  assert.equal(settle(more), more, "a bullet beside the answer can be one more feature");
 });
 
 test("conflicts are also returned as data", () => {
@@ -237,8 +351,10 @@ test("a feature and its row that got the same new wording match again without a 
 });
 
 test("only a clear new wording counts as the same feature", () => {
-  const same = [["Login", "Log in"], ["Login", "Login: by phone"], ["Monthly PDF reports", "monthly reports in PDF"], ["Send recieved mail", "Send received mail"], ["Track leads", "Track the leads"], ["स्लॉट बुक करें", "स्लॉट बुक करें, OTP के साथ"]];
-  const other = [["Import data", "Export data"], ["Login", "Logout"], ["Login", "Login history"], ["Reports", "Delete reports"], ["Chat", "Chart"], ["Upload 5 files", "Upload 10 files"], ["???", "!!!"], ["Show prices", "Do not show prices"]];
+  const same = [["Login", "Log in"], ["Login", "Login: by phone"], ["Track lead", "Track the leads"], ["Send recieved mail", "Send received mail"], ["Track leads", "Track the leads"], ["स्लॉट बुक करें", "स्लॉट बुक करें (OTP के साथ)"]];
+  const other = [["Import data", "Export data"], ["Login", "Logout"], ["Login", "Login history"], ["Reports", "Delete reports"], ["Chat", "Chart"], ["Upload 5 files", "Upload 10 files"], ["???", "!!!"], ["Show prices", "Do not show prices"],
+    ["Convert PDF to Word", "Convert Word to PDF"], ["Create invoice", "Create invoice template"], ["Email login", "Email login history"], ["Online payments", "Online payments refund"], ["Refund orders", "No refund orders"],
+    ["Login", "Login and payments"], ["Login", "Login, payments"], ["Sync from Google to Outlook", "Sync from Outlook to Google"], ["Manage contacts", "Manage contracts"], ["Monthly PDF reports", "monthly reports in PDF"]];
   for (const [a, b] of same) assert.ok(isRewording(a!, b!) && isRewording(b!, a!), `${a} / ${b}`);
   for (const [a, b] of other) assert.ok(!isRewording(a!, b!) && !isRewording(b!, a!), `${a} / ${b}`);
 });

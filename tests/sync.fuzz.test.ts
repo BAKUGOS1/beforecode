@@ -83,6 +83,9 @@ function runCase(seed: number): void {
       () => `Answer: TBD, ${mine()}`,
       () => `Answer: ${mine()}\n    - ${mine()}`,
       () => `Answer: ${mine()}.\n    ${mine()}`,
+      () => `Answer: ${mine()}\n${pick(["", "  ", "  - ", "\n  ", "\n"])}${mine()}\n`,
+      () => `Answer: ${mine()}.\n\n    - ${mine()}\n      - ${mine()}\n\n    ${mine()}`,
+      () => `Answer: ${mine()}, ${pick(["TBD", "ask Ravi", "1,000 a day"])}`,
       () => `Answer:\n    \`\`\`\n    ${mine()}\n    \`\`\``
     ])();
   });
@@ -96,7 +99,8 @@ function runCase(seed: number): void {
       if (/^<!-- beforecode:/.test(text) && chance(0.2)) return `${pick(["  ", "\t"])}${text}${pick(["", "  "])}`;
       if (/^\| FR-/.test(text)) {
         if (chance(0.3)) return text.replace(/\| TBD \|$/, `| ${mine()} |`);
-        if (chance(0.1)) return text.replace(/\| Must \| TBD \|$/, `| Won't | ${mine()} |`);
+        if (chance(0.1)) return text.replace(/\| Must \| TBD \|$/, `| ${pick(["Won't", "Later"])} | ${mine()} |`);
+        if (chance(0.1)) return "|  |  |  |  |";
         if (chance(0.1)) return `| FR-${line} | ${mine()} | Must | TBD |`;
         if (chance(0.1)) return "";
       }

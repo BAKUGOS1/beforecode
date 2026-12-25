@@ -1,6 +1,6 @@
 import { blockState, findBlocks, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
 import { UNKNOWN, formatList, formatText, type ProjectContext } from "./context.js";
-import { headingKey, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
+import { headingKey, isDividerRow, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
 import { isDecided } from "./placeholder.js";
 import { COLUMNS, TABLE, isRewording, isSettledPriority, readTable, requirementColumns } from "./requirements.js";
 import { fingerprint, normalizeNewlines, squash } from "./text.js";
@@ -149,37 +149,42 @@ interface MergedTable {
  */
 function mergeTable(block: Block, features: string[]): MergedTable {
   const lines = block.body.split("\n");
-  const { header, divider, columns, rows } = readTable(lines);
+  const { header, head, divider, columns, rows } = readTable(lines);
   const written = new Map(rows.filter((item) => item.text).map((item) => [featureStamp(item.text), item]));
-  // Deleting the table, or all of its rows, asks for the features again.
-  const isCleared = lines.every((line, index) => !line.trim() || (divider > 0 && (index === divider || index === divider - 1)));
+  const untouched = new Set(rows.filter((item) => item.untouched).map((item) => item.line - 1));
+  // Deleting or emptying all rows asks for the features again. Any text of the person's own is a decision.
+  const isCleared = lines.every((line, index) => !line.trim() || index === head || isDividerRow(line) || untouched.has(index));
   const known = new Set(isCleared ? [] : block.stamp.split(",").filter(Boolean));
   const wanted = new Map(features.map((feature) => [featureStamp(feature), feature]));
   const appeared = [...wanted.keys()].filter((item) => !known.has(item));
   const fresh = appeared.filter((item) => !written.has(item)).map((item) => wanted.get(item)!);
   const gone = [...known].filter((item) => !wanted.has(item));
   const lost = gone.filter((item) => !written.has(item));
-  const stale = gone.flatMap((item) => written.get(item) ?? []).filter((item) => !isSettledPriority(item.priority));
+  const left = gone.flatMap((item) => written.get(item) ?? []);
+  const stale = left.filter((item) => !isSettledPriority(item.priority));
+  // A row for later counts here too, or a new wording would bring its feature back as a Must.
+  // The other rows are in the note anyway, so many changes at once are not compared one by one.
+  const similar = left.filter((item) => (fresh.length === 1 || isSettledPriority(item.priority)) && fresh.some((feature) => isRewording(item.text, feature)));
 
-  if (stale.length === 1 && fresh.length === 1 && !lost.length && isRewording(stale[0]!.text, fresh[0]!)) {
-    const { id, text, line } = stale[0]!;
+  if (similar.length === 1 && fresh.length === 1 && !lost.length && stale.every((item) => item === similar[0])) {
+    const { id, text, line } = similar[0]!;
     lines[line - 1] = replaceCell(lines[line - 1]!, columns.text, requirementCell(fresh[0]!));
     const stamp = [...[...known].filter((item) => item !== featureStamp(text)), ...appeared].join(",");
     return { text: renderBlock(TABLE, lines.join("\n"), stamp), notes: [`renamed: ${text} -> ${fresh[0]} (${id || "its row is"} kept)`], conflicts: [] };
   }
 
   // The untouched first row makes room for a real feature. A row with any own text stays.
-  const dropped = new Set(fresh.length ? rows.filter((item) => item.untouched).map((item) => item.line - 1) : []);
-  const kept = lines.filter((_, index) => !dropped.has(index));
+  const kept = lines.filter((_, index) => !fresh.length || !untouched.has(index));
   const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), 0);
   const added = fresh.map((feature, index) => ({ id: requirementId(highest + index + 1), feature }));
 
   const conflicts = stale.map(({ id, text, priority }) => ({ feature: text, id, priority }));
   const notes: string[] = [];
-  if (conflicts.length) {
+  const unclear = left.filter((item) => !isSettledPriority(item.priority) || similar.includes(item)).map(({ id, text }) => ({ id, feature: text }));
+  if (unclear.length) {
     const list = (items: { id: string; feature: string }[]) => items.map(({ id, feature }) => `${id} ${feature}`.trim()).join(", ");
     const news = added.length ? `. New: ${list(added)}. If this is only a new wording, keep one row` : "";
-    notes.push(`requirements no longer in the context: ${list(conflicts)}${news}`);
+    notes.push(`requirements no longer in the context: ${list(unclear)}${news}`);
   } else if (lost.length > appeared.length - fresh.length) {
     // A row and a feature that got the same new wording match again, so there is nothing to check.
     notes.push("a feature was removed from the context, so check that no row still describes it");
@@ -190,8 +195,11 @@ function mergeTable(block: Block, features: string[]): MergedTable {
   if (stamp === [...known].join(",") && !fresh.length) return { notes, conflicts };
 
   if (divider === -1 && fresh.length) {
-    if (kept.some((line) => line.trim())) kept.push("");
-    kept.push(row(COLUMNS), DIVIDER);
+    if (head !== -1) kept.splice(head + 1, 0, `|${header.map(() => "---").join("|")}|`);
+    else {
+      if (kept.some((line) => line.trim())) kept.push("");
+      kept.push(row(COLUMNS), DIVIDER);
+    }
   }
   const last = kept.findLastIndex((line) => splitRow(line) !== null);
   const body = [...kept.slice(0, last + 1), ...added.map(({ id, feature }) => requirementRow(header, id, feature)), ...kept.slice(last + 1)].join("\n");
