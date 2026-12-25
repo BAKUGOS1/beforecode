@@ -142,6 +142,8 @@ Edit `docs/00-project-context.md`, then run `npx beforecode sync`. The new value
 | `beforecode start` | Capture the project context, then create the documents |
 | `beforecode start --from idea.md` | The same, from an idea file |
 | `beforecode sync` | Carry changes of the context into the other documents |
+| `beforecode next` | Show the one next thing: a gap in the plan, or the task to build |
+| `beforecode done <task-id>` | Mark a task done after you have checked it |
 | `beforecode doctor` | Show exactly what is left to do |
 | `beforecode check` | List the required documents and how complete each one is |
 | `beforecode trace` | Show which tests and tasks name each requirement |

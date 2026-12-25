@@ -15,12 +15,15 @@ import {
   type ProjectContext
 } from "../core/context.js";
 import { detectType, type Detection } from "../core/detect.js";
+import { markDone } from "../core/done.js";
 import { renderAgents, renderHandoff, type HandoffInput } from "../core/handoff.js";
 import { parseOutline } from "../core/markdown.js";
+import { nextStep, type NextStep } from "../core/next.js";
 import type { Registry, TemplateSpec } from "../core/pack.js";
 import { QUESTIONS_FILE, addQuestions, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers, type TypeQuestion } from "../core/questions.js";
+import { SKILL_BLOCK, SKILL_FILES, renderSkill, skillFile } from "../core/skill.js";
 import { addSections, missingBlocks, renderTemplate, syncDocument, templateBlocks } from "../core/template.js";
-import { isHandoffFile } from "../core/trace.js";
+import { isHandoffFile, type TracedTask } from "../core/trace.js";
 import { isDecided } from "../core/placeholder.js";
 import { squash, words } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -67,6 +70,22 @@ export interface StartOptions extends WriteOptions {
 export interface AddOptions extends WriteOptions {
   /** Only for a repeatable template: what this one is about. */
   title?: string | undefined;
+}
+
+export interface HandoffOptions extends WriteOptions {
+  /** Add the plan to the end of a file that is there already. */
+  merge?: boolean | undefined;
+  /** Also write the skill that tells an agent how to work with the plan. */
+  skill?: boolean | undefined;
+}
+
+export interface NextOptions {
+  /** Choose a task, although the plan is not ready. */
+  task?: boolean | undefined;
+  /** The paths that sync would change now. */
+  outdated?: string[] | undefined;
+  /** Why sync cannot run. */
+  syncProblem?: string | null | undefined;
 }
 
 export interface AddedPart {
@@ -189,6 +208,34 @@ export class Project {
 
   private auditFiles(type: string, files: Map<string, string>, context: ProjectContext): ProjectAudit {
     return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null, extraGaps: this.unknownType ? ["Project Type"] : [], below: this.below, path: (name) => this.path(name) });
+  }
+
+  /** The one next thing to do. */
+  next(options: NextOptions = {}): NextStep {
+    return this.nextIn(this.files, options);
+  }
+
+  private nextIn(files: Map<string, string>, options: NextOptions): NextStep {
+    const [context, type] = [this.context(), this.type];
+    return nextStep({
+      ...options,
+      audit: this.auditFiles(type, files, context),
+      files,
+      commands: context.commands,
+      hasContext: this.hasContext,
+      unknownType: this.unknownType,
+      template: (name) => this.registry.templateFor(type, name),
+      path: (name) => this.path(name)
+    });
+  }
+
+  /** Writes Done into the status of these tasks. It means that someone marked them done, and not that they work. */
+  async done(ids: string[], { dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & { tasks: TracedTask[]; next: NextStep }> {
+    const { tasks, files } = markDone(this.audit().trace, this.files, ids, (name) => this.path(name));
+    const plan = new Plan(this);
+    for (const [name, content] of files) plan.update(name, content);
+    const next = this.nextIn(plan.files, { task: true });
+    return { ...(await plan.save(null, dryRun)), tasks, next };
   }
 
   /** Captures the context first, then writes every document the project type needs. */
@@ -327,15 +374,16 @@ export class Project {
     return { ...result, report };
   }
 
-  /** Writes AGENTS.md and ai-handoff.md with the real facts of this project. */
-  async handoff({ force, dryRun, merge }: WriteOptions & { merge?: boolean | undefined } = {}): Promise<WriteResult & { edited: string[] }> {
+  /** Writes AGENTS.md and ai-handoff.md with the real facts of this project, and the skill only on request. */
+  async handoff({ force, dryRun, merge, skill }: HandoffOptions = {}): Promise<WriteResult & { edited: string[] }> {
     this.assertReadable();
     const plan = new Plan(this);
     const edited: string[] = [];
-    for (const target of await this.handoffTargets(this.namedContext(), this.audit())) {
-      const block = renderBlock("handoff", target.body);
-      const fresh = `# ${target.title}\n\n${block}\n`;
-      const existing = target.current === null ? undefined : findBlocks(target.current).find((item) => item.name === "handoff");
+    const targets = (await this.handoffTargets(this.namedContext(), this.audit())).map((target) => ({ ...target, name: "handoff", fresh: `# ${target.title}\n\n${renderBlock("handoff", target.body)}\n` }));
+    for (const target of [...targets, ...(skill ? await this.skillTargets() : [])]) {
+      const { name, fresh } = target;
+      const block = renderBlock(name, target.body);
+      const existing = target.current === null ? undefined : findBlocks(target.current).find((item) => item.name === name);
       if (target.current === null) plan.change(target.path, fresh, "create");
       else if (force) plan.change(target.path, fresh, "replace");
       else if (existing && blockState(existing, target.body) !== "edited") {
@@ -421,6 +469,15 @@ export class Project {
       { path: AGENTS_FILE, title: AGENTS_FILE, body: renderAgents(input), current: agents },
       { path: this.path(HANDOFF_FILE), title: "AI Handoff", body: renderHandoff(input), current: this.files.get(HANDOFF_FILE) ?? null }
     ];
+  }
+
+  private async skillTargets() {
+    const body = renderSkill(this.path(CONTEXT_FILE));
+    return Promise.all(SKILL_FILES.map(async (path) => {
+      const current = await readOptional(join(this.cwd, path));
+      if (current !== null) this.onDisk.set(path, current);
+      return { path, name: SKILL_BLOCK, body, fresh: skillFile(body), current };
+    }));
   }
 
   private planDocuments(plan: Plan, context: ProjectContext, force: boolean | undefined): void {

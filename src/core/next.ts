@@ -1,0 +1,383 @@
+import type { DocumentAudit, ProjectAudit, SectionAudit } from "./audit.js";
+import { CONTEXT_FILE } from "./context.js";
+import { FIELDS } from "./headings.js";
+import { headingKey, linesToText, parseHeading, parseOutline, scanLines, stripComments } from "./markdown.js";
+import type { TemplateSpec } from "./pack.js";
+import { hasPlaceholder, isDecided, isUnknown, plainLine } from "./placeholder.js";
+import { howToFill, some } from "./problems.js";
+import { QUESTIONS, QUESTIONS_FILE } from "./questions.js";
+import { isMust, isSettledPriority } from "./requirements.js";
+import { groupBy, plural, squash } from "./text.js";
+import { idKey, isHandoffFile, isReadableId, readTables, taskFinder, type TracedRequirement, type TracedTask, type TracedTest } from "./trace.js";
+
+/** What every step has, so an agent can always read `message` and `how`. */
+interface Step {
+  /** What is next, in one sentence without a full stop. */
+  message: string;
+  /** What to do about it. */
+  how: string;
+  /** The file to open, or null. */
+  file: string | null;
+  /** Parts of the plan for a planning step, otherwise tasks that are marked done. */
+  progress: { done: number; total: number };
+}
+
+/** The plan is not ready, and this is the most valuable thing to write or decide. */
+export interface PlanStep extends Step {
+  kind: "plan";
+  reason: "start" | "contradiction" | "sync" | "context" | "question" | "document" | "section";
+  heading: string | null;
+  /** The line to look at, counted from 1. */
+  line: number | null;
+  /** What belongs there, in the words of the template. */
+  hint: string | null;
+}
+
+export interface TaskStep extends Step {
+  kind: "task";
+  task: TracedTask;
+  requirements: TracedRequirement[];
+  tests: TracedTest[];
+  commands: string[];
+  /** Questions that nobody has answered yet. */
+  questions: string[];
+  /** What is worth knowing before the work starts. */
+  reminders: string[];
+}
+
+/** No task is left, but something still needs one. */
+export interface WriteTaskStep extends Step {
+  kind: "write-task";
+  /** Null when the plan has no task at all and no requirement asks for one. */
+  requirement: TracedRequirement | null;
+}
+
+/** Why a task cannot start, with one next step. */
+export interface Waiting {
+  id: string;
+  message: string;
+  file: string;
+  fix: string;
+}
+
+/** Tasks are left, but none of them can start. Nothing is chosen. */
+export interface BlockedStep extends Step {
+  kind: "blocked";
+  waiting: Waiting[];
+}
+
+/** Every task is marked done. That says nothing about the code, so this is what a person still has to check. */
+export interface VerifyStep extends Step {
+  kind: "verify";
+  requirements: TracedRequirement[];
+  tests: TracedTest[];
+  commands: string[];
+  /** What the person wanted to test by hand. */
+  manual: string | null;
+  reminders: string[];
+}
+
+export type NextStep = PlanStep | TaskStep | WriteTaskStep | BlockedStep | VerifyStep;
+
+export interface NextInput {
+  audit: ProjectAudit;
+  /** Documentation files: name to content. */
+  files: Map<string, string>;
+  commands: string[];
+  hasContext: boolean;
+  /** The type in the context file when no pack knows it. */
+  unknownType: string | null;
+  template: (name: string) => TemplateSpec;
+  path: (name: string) => string;
+  /** Choose a task, although the plan is not ready. */
+  task?: boolean | undefined;
+  /** The paths that sync would change now. */
+  outdated?: string[] | undefined;
+  /** Why sync cannot run. */
+  syncProblem?: string | null | undefined;
+}
+
+/** The one next thing to do. The audit has found everything already, so this only chooses. */
+export function nextStep(input: NextInput): NextStep {
+  if (!input.files.size) {
+    return { kind: "plan", reason: "start", message: "there is no plan yet", how: "Run beforecode start.", file: null, heading: null, line: null, hint: null, progress: { done: 0, total: 0 } };
+  }
+  return input.audit.ready || input.task ? buildStep(input) : planStep(input);
+}
+
+// ---------------------------------------------------------------- planning
+
+type Gap = Pick<PlanStep, "reason" | "message" | "how" | "file"> & Partial<Pick<PlanStep, "heading" | "line" | "hint">>;
+
+/** A contradiction comes first, because more text on top of it is wasted. Then what other documents are made from. */
+function planStep(input: NextInput): PlanStep {
+  const gap = contradiction(input) ?? syncGap(input) ?? contextGap(input) ?? questionGap(input) ?? documentGap(input) ?? sectionGap(input);
+  const rest: Gap = { reason: "section", message: "the plan is not ready yet", how: "Run beforecode doctor to see why.", file: null };
+  return { kind: "plan", heading: null, line: null, hint: null, ...(gap ?? rest), progress: planProgress(input.audit) };
+}
+
+/** One part is a section of a required document, a document that is missing, or a question. */
+function planProgress({ documents, questions }: ProjectAudit): Step["progress"] {
+  const required = documents.filter((doc) => doc.required);
+  const parts = [
+    ...required.flatMap((doc) => (doc.file ? doc.sections.map((section) => section.status === "done") : [false])),
+    ...questions.map((question) => question.answered)
+  ];
+  return { done: parts.filter(Boolean).length, total: parts.length };
+}
+
+function contradiction({ audit }: NextInput): Gap | null {
+  const problem = audit.problems.find(({ kind }) => kind !== "empty-section");
+  return problem ? { reason: "contradiction", message: problem.message, how: problem.fix, file: problem.file } : null;
+}
+
+/** Until sync has run, a section can look empty although its text is in the context already. */
+function syncGap({ syncProblem, outdated = [] }: NextInput): Gap | null {
+  if (syncProblem) return { reason: "sync", message: syncProblem.replace(/\.$/, ""), how: "Solve this first. The other documents wait for it.", file: null };
+  // The handoff files repeat the plan. They change with every edit and hide nothing.
+  const documents = outdated.filter((file) => /\.md$/i.test(file) && !isHandoffFile(file) && !/(?:^|\/)AGENTS\.md$/.test(file));
+  if (!documents.length) return null;
+  return { reason: "sync", message: `${some(documents)} ${documents.length > 1 ? "are" : "is"} out of date`, how: "Run beforecode sync.", file: documents[0]! };
+}
+
+function contextGap({ audit, files, hasContext, unknownType, path }: NextInput): Gap | null {
+  const file = path(CONTEXT_FILE);
+  if (!hasContext) return { reason: "start", message: "there is no project context yet", how: "Run beforecode start. Your existing documents are kept.", file };
+  const heading = audit.contextGaps[0];
+  if (heading === undefined) return null;
+  const line = openLine(files.get(CONTEXT_FILE)!, heading);
+  if (unknownType) return { reason: "context", message: `the Project Type "${unknownType}" is not known`, how: `Change it in ${file}. Run beforecode list types to see the names.`, file, heading, line };
+  const field = FIELDS.find(({ title }) => title === heading)?.key;
+  const hint = QUESTIONS.find((question) => question.field === field)?.text ?? null;
+  return { reason: "context", message: `${heading} is not decided in ${file}`, how: `Write it below "${heading}" in ${file}, then run beforecode sync.`, file, heading, line, hint };
+}
+
+function questionGap({ audit, files, path }: NextInput): Gap | null {
+  const question = audit.questions.find(({ answered }) => !answered);
+  if (!question) return null;
+  const file = path(QUESTIONS_FILE);
+  const lines = stripComments(scanLines(files.get(QUESTIONS_FILE) ?? ""));
+  const at = lines.findIndex((line) => !line.code && squash(line.text).includes(question.text));
+  const group = lines.slice(0, Math.max(at, 0)).map(parseHeading).findLast((heading) => heading !== null);
+  return {
+    reason: "question",
+    message: `an open question: ${question.text}`,
+    how: `Write the answer after "Answer:" in ${file}, then run beforecode sync. If a document has the answer already, tick the box and name that document.`,
+    file,
+    heading: group?.title ?? null,
+    line: at === -1 ? null : at + 1
+  };
+}
+
+function documentGap({ audit, template }: NextInput): Gap | null {
+  const name = audit.missing[0];
+  if (name === undefined) return null;
+  return { reason: "document", message: `the document "${template(name).title}" is missing`, how: "Run beforecode init to add what is missing.", file: null };
+}
+
+/** The first empty section that the plan needs. After those, the first one that is not finished. */
+function sectionGap(input: NextInput): Gap | null {
+  const open = input.audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections.filter(({ status }) => status !== "done").map((section) => ({ doc, section })));
+  const found = open.find(({ section }) => section.required && section.status !== "partial") ?? open[0];
+  return found ? describeSection(found.doc, found.section, input) : null;
+}
+
+function describeSection(doc: DocumentAudit, section: SectionAudit, { files, hasContext, template, path }: NextInput): Gap {
+  const { title, status, similar, contextHeading } = section;
+  const file = path(doc.file!);
+  const hint = templateHint(template(doc.template), title);
+  const line = openLine(files.get(doc.file!) ?? "", title);
+  const place = { reason: "section" as const, file, heading: title, line, hint };
+  if (status === "partial") return { ...place, message: `"${title}" is not finished in ${file}`, how: "Decide what is still TBD or empty there. Write N/A where something does not apply." };
+
+  const { where, fix } = howToFill(section, file, hasContext, path);
+  const message = `"${title}" is ${status} in ${file}`;
+  if (fix) {
+    const heading = contextHeading && where === path(CONTEXT_FILE) ? contextHeading : title;
+    return { ...place, message, how: fix, file: where, heading, line: where === file ? line : openLine(files.get(CONTEXT_FILE) ?? "", heading) };
+  }
+  if (status === "missing") {
+    return { ...place, message, how: `Add the heading "## ${title}" and write below it, or write N/A there.${similar ? ` If "${similar}" is meant for it, rename that heading.` : ""}` };
+  }
+  return { ...place, message, how: `Write it below "${title}", or write N/A if it does not apply.` };
+}
+
+/** The comment that stands in the template below this heading, or below another name of it. */
+function templateHint({ content, required }: TemplateSpec, title: string): string | null {
+  const names = new Set([title, ...(required.find((group) => group.some((name) => headingKey(name) === headingKey(title))) ?? [])].map(headingKey));
+  const section = parseOutline(content).sections.find((item) => names.has(headingKey(item.title)));
+  return section ? squash(/<!--([\s\S]*?)-->/.exec(linesToText(section.lines))?.[1] ?? "") || null : null;
+}
+
+/** The first line below a heading that still holds a placeholder, or else the heading itself. */
+function openLine(markdown: string, title: string): number | null {
+  const lines = stripComments(scanLines(markdown));
+  const start = lines.findIndex((line) => headingKey(parseHeading(line)?.title ?? "") === headingKey(title));
+  if (start === -1) return null;
+  const { level } = parseHeading(lines[start]!)!;
+  const length = lines.slice(start + 1).findIndex((line) => (parseHeading(line)?.level ?? 7) <= level);
+  const own = lines.slice(start + 1, length === -1 ? undefined : start + 1 + length);
+  // TODO in a cell of its own is the status of a task and not a gap.
+  const open = own.findIndex((line) => hasPlaceholder(line.text.replace(/\|\s*TODO\s*(?=\|)/gi, "|")));
+  return open === -1 ? start + 1 : start + 2 + open;
+}
+
+// ---------------------------------------------------------------- building
+
+const DONE = /^[^\p{L}\p{N}]*(?:done|completed?|finished|shipped|closed)\s*(?:$|[,.;:()–—-]|\d|on(?![\p{L}\p{N}]))/iu;
+const DONE_MARK = /^(?:[✅✔☑✓]\uFE0F?|\[x\])$/iu;
+/** "Done, except the login page" is not done. */
+const NOT_QUITE = /(?<!\p{L})(?:almost|but|except|half|missing|nearly|not|partly|partially|without)(?!\p{L})/iu;
+
+/** True when someone marked the task done. Words that leave a doubt do not count. */
+export function isMarkedDone({ status }: Pick<TracedTask, "status">): boolean {
+  const text = plainLine(status).trim();
+  return DONE_MARK.test(text) || (DONE.test(text) && !NOT_QUITE.test(text) && !text.includes("[ ]"));
+}
+
+/** Nobody plans to do it any more. */
+function isDropped({ status }: TracedTask): boolean {
+  return isSettledPriority(status) || /^[^\p{L}\p{N}]*(?:cancel|drop|skip|obsolete|removed|not needed|n\/a)/iu.test(plainLine(status));
+}
+
+function isParked({ status }: TracedTask): boolean {
+  return /^[^\p{L}\p{N}]*(?:blocked|on hold|paused|waiting)/iu.test(plainLine(status));
+}
+
+interface Tasks {
+  /** What still has to be done for v1, in the order of the table. */
+  open: TracedTask[];
+  done: TracedTask[];
+  /** Only for requirements that are not in v1. */
+  leftOut: TracedTask[];
+  /** Why this task cannot start, although no other open task is in its way. */
+  reason: (task: TracedTask) => Waiting | null;
+  canStart: (task: TracedTask) => boolean;
+}
+
+function sortTasks({ audit: { trace, scope }, path }: NextInput): Tasks {
+  const [build, unclear] = [scope.build, scope.unclear].map((rows) => new Set(rows.map((row) => row.id)));
+  const needed = taskFinder(trace.tasks);
+  const missing = new Set(trace.unknownRefs.map((ref) => idKey(ref.id)));
+  const isInBuild = (task: TracedTask) => !task.requirements.length || task.requirements.some((id) => build!.has(id));
+  const isUnclear = (task: TracedTask) => !isInBuild(task) && task.requirements.some((id) => unclear!.has(id));
+  const isLeftOut = (task: TracedTask) => !isInBuild(task) && !isUnclear(task);
+
+  const reason = (task: TracedTask): Waiting | null => {
+    const { id, dependsOn, status, requirements } = task;
+    const file = path(task.file);
+    const why = (message: string, fix: string): Waiting => ({ id, message, file, fix });
+    if (isParked(task)) return why(`${id} has the status "${plainLine(status).trim()}"`, `Solve what stops it, then change its status in ${file}.`);
+    if (isUnclear(task)) return why(`${id} is for ${some(requirements)}, and nobody has decided whether that belongs to v1`, "Ask, then correct the priority or the project context.");
+    const cell = `the "Depends on" cell of ${id} in ${file}`;
+    for (const need of dependsOn) {
+      const found = needed(need, task);
+      if (!found.length && missing.has(idKey(need))) return why(`${id} waits for ${need}, which does not exist`, `Correct ${cell}, or add a row for ${need}.`);
+      if (!found.length) return why(`${id} waits for ${need}, and nobody has written what ${need} is`, `Write the task text of ${need}, or correct ${cell}.`);
+      if (found.some((item) => !isMarkedDone(item) && (isDropped(item) || isLeftOut(item)))) return why(`${id} waits for ${need}, which is not planned any more`, `Correct ${cell}, or plan ${need} again.`);
+    }
+    return null;
+  };
+
+  const rest = trace.tasks.filter((task) => !isMarkedDone(task) && !isDropped(task));
+  return {
+    open: rest.filter((task) => !isLeftOut(task)),
+    done: trace.tasks.filter(isMarkedDone),
+    leftOut: rest.filter(isLeftOut),
+    reason,
+    canStart: (task) => !reason(task) && task.dependsOn.every((need) => needed(need, task).every(isMarkedDone))
+  };
+}
+
+function buildStep(input: NextInput): NextStep {
+  const tasks = sortTasks(input);
+  const progress = { done: tasks.done.length, total: tasks.done.length + tasks.open.length };
+  const task = tasks.open.find(tasks.canStart);
+  if (task) return taskStep(task, progress, input);
+  if (tasks.open.length) return blockedStep(tasks, progress, input);
+  return writeTaskStep(progress, input) ?? verifyStep(tasks, progress, input);
+}
+
+function taskStep(task: TracedTask, progress: Step["progress"], input: NextInput): TaskStep {
+  const { audit: { trace, scope, questions, gaps }, path, commands } = input;
+  const linked = (row: { id: string }) => task.requirements.includes(row.id);
+  const requirements = scope.build.filter(linked);
+  const tests = trace.tests.filter((test) => test.requirements.some((id) => requirements.some((row) => row.id === id)));
+  const unchecked = requirements.filter((row) => isUnknown(row.criteria)).map((row) => row.id);
+  const others = task.requirements.filter((id) => !requirements.some((row) => row.id === id));
+  const reminders = [
+    ...(isUnknown(task.doneWhen) && unchecked.length ? [`Nobody has written how to check ${some(unchecked)}. Ask before you build it.`] : []),
+    ...(others.length ? [`${some(others)} ${others.length > 1 ? "are" : "is"} not in v1, so leave that part out.`] : []),
+    ...(trace.tasksTraceable && !task.requirements.length ? [`${task.id} names no requirement. Ask if you are not sure that v1 needs it.`] : []),
+    ...gaps.filter((gap) => gap.kind === "no-task").map((gap) => `${gap.message[0]!.toUpperCase()}${gap.message.slice(1)}. ${gap.fix}`)
+  ];
+  return {
+    kind: "task",
+    message: `${task.id}: ${squash(task.text)}`,
+    how: `Build only this. Run the project commands and check the acceptance criteria. Then run beforecode done ${task.id}.`,
+    file: path(task.file),
+    progress,
+    task: located(task, path),
+    requirements: requirements.map((row) => located(row, path)),
+    tests: tests.map((row) => located(row, path)),
+    commands: commands.filter(isDecided),
+    questions: questions.filter((question) => !question.answered).map((question) => question.text),
+    reminders
+  };
+}
+
+/** Rows know the name of their file. People and agents need its path. */
+function located<Row extends { file: string }>(row: Row, path: NextInput["path"]): Row {
+  return { ...row, file: path(row.file) };
+}
+
+function blockedStep({ open, reason }: Tasks, progress: Step["progress"], { audit, path }: NextInput): BlockedStep {
+  const waiting = open.flatMap((task) => reason(task) ?? []);
+  const first = waiting[0] ?? audit.problems.find((problem) => problem.kind === "circular-tasks") ?? {
+    message: `${some(open.map((task) => task.id))} wait for each other, or for an id that more than one row has`,
+    file: path(open[0]!.file),
+    fix: "Correct the \"Depends on\" column there."
+  };
+  return { kind: "blocked", message: `no task can start: ${first.message}`, how: first.fix, file: first.file, progress, waiting };
+}
+
+/** A requirement whose tasks were all dropped needs a new one as much as a requirement without any. */
+function writeTaskStep(progress: Step["progress"], { audit: { trace, scope, documents }, files, path }: NextInput): WriteTaskStep | null {
+  const byId = groupBy(trace.tasks.filter((task) => !isDropped(task)), (task) => idKey(task.id));
+  const isFree = (row: TracedRequirement) => isMust(row.priority) && isReadableId(row.id) && !row.tasks.some((id) => byId.has(idKey(id)));
+  const requirement = (trace.tasksTraceable || !trace.tasks.length ? scope.build.find(isFree) : undefined) ?? null;
+  if (!requirement && trace.tasks.length) return null;
+
+  const plans = documents.filter((doc) => doc.file && ["build-plan", "implementation-plan"].includes(doc.template)).map((doc) => doc.file!);
+  const withTable = trace.tasks[0]?.file ?? plans.find((file) => readTables(files.get(file) ?? "", "task", file).length);
+  const file = withTable ?? plans[0];
+  const link = requirement ? ` Put ${requirement.id} in its Requirement column.` : "";
+  const how = !file
+    ? "Run beforecode add build-plan, then write the task in its table."
+    : withTable
+      ? `Add a row to the task table in ${path(file)}.${link}`
+      : `Add a table with the columns ID, Task, Requirement, Depends on and Status to ${path(file)}, and write the task there.${link}`;
+  const message = requirement ? `write a task for ${requirement.id}: ${squash(requirement.text)}` : "write the first task";
+  return { kind: "write-task", message, how, file: file ? path(file) : null, progress, requirement: requirement && located(requirement, path) };
+}
+
+function verifyStep({ leftOut }: Tasks, progress: Step["progress"], { audit: { trace, scope, questions, gaps }, commands, path }: NextInput): VerifyStep {
+  const wanted = commands.filter(isDecided);
+  const tests = trace.tests.map((test) => located(test, path));
+  const open = gaps.filter((gap) => gap.kind === "no-test" || gap.kind === "no-criteria");
+  return {
+    kind: "verify",
+    message: "every written task is marked done",
+    how: `BeforeCode cannot tell whether the code works. ${wanted.length ? "Run the project commands" : "Run the project"}${tests.length ? `, go through the ${plural(tests.length, "test")}` : ""} and check each acceptance criterion.`,
+    file: tests[0]?.file ?? null,
+    progress,
+    requirements: scope.build.map((row) => located(row, path)),
+    tests,
+    commands: wanted,
+    manual: questions.find((question) => question.id === "manual")?.answer ?? null,
+    reminders: [
+      ...(leftOut.length ? [`Not in v1, so left out: ${some(leftOut.map((task) => task.id))}.`] : []),
+      ...open.map((gap) => `${gap.message[0]!.toUpperCase()}${gap.message.slice(1)}. ${gap.fix}`)
+    ]
+  };
+}

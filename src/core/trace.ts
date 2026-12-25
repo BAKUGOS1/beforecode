@@ -116,7 +116,7 @@ function idsBetween(first: string, last: string, known: Map<string, string>): st
   return Array.from({ length: Math.max(0, high - low - 1) }, (_, index) => `${prefix}-${low + index + 1}`).filter((key) => known.has(key));
 }
 
-interface Row {
+export interface Row {
   id: string;
   text: string;
   /** The cells that can name an id. */
@@ -128,28 +128,40 @@ interface Row {
   line: number;
 }
 
-interface Table {
+export interface Table {
   kind: "test" | "task";
   file: string;
   hasRequirement: boolean;
   rows: Row[];
 }
 
+/** Where each kind of cell is in a table of tasks or tests, or -1. */
+export function tableColumns(header: string[]) {
+  const keys = header.map(headingKey);
+  const find = (...patterns: RegExp[]) => patterns.map((pattern) => keys.findIndex((key) => pattern.test(key))).find((column) => column !== -1) ?? -1;
+  const id = find(/^id$/, /^(?!requirement).*\bid$/);
+  const requirement = find(/^(?:requirements?|covers)(?: ids?)?$/);
+  const task = find(/^tasks?$/);
+  const text = task === -1 ? find(/^(?:test )?(?:scenario|case|title|description)$/, /^tests?$/) : task;
+  return {
+    id,
+    requirement,
+    task,
+    text: text === -1 ? keys.findIndex((_, column) => column !== id && column !== requirement) : text,
+    depends: find(/^(?:depends on|dependenc(?:y|ies)|blocked by)$/),
+    status: find(/^status$/),
+    doneWhen: find(/^(?:done when|acceptance criteria)$/)
+  };
+}
+
 /** Reads the tables of tasks (an ID and a Task column) or of tests (rows with a TC id). */
-function readTables(markdown: string, kind: Table["kind"], file: string): Table[] {
+export function readTables(markdown: string, kind: Table["kind"], file: string): Table[] {
   const lines = stripComments(scanLines(markdown)).map((line) => (line.code ? "" : line.text));
   const tables: Table[] = [];
   lines.forEach((line, index) => {
     const header = isDividerRow(line) ? splitRow(lines[index - 1] ?? "") : null;
     if (!header) return;
-    const keys = header.map(headingKey);
-    const find = (...patterns: RegExp[]) => patterns.map((pattern) => keys.findIndex((key) => pattern.test(key))).find((column) => column !== -1) ?? -1;
-    const id = find(/^id$/, /^(?!requirement).*\bid$/);
-    const requirement = find(/^(?:requirements?|covers)(?: ids?)?$/);
-    const task = find(/^tasks?$/);
-    const other = keys.findIndex((_, column) => column !== id && column !== requirement);
-    const text = task === -1 ? find(/^(?:test )?(?:scenario|case|title|description)$/, /^tests?$/) : task;
-    const [depends, status, doneWhen] = [find(/^(?:depends on|dependenc(?:y|ies)|blocked by)$/), find(/^status$/), find(/^(?:done when|acceptance criteria)$/)];
+    const { id, requirement, task, text, depends, status, doneWhen } = tableColumns(header);
     if (id === -1) return;
 
     const rows: Row[] = [];
@@ -159,7 +171,7 @@ function readTables(markdown: string, kind: Table["kind"], file: string): Table[
       const cell = (column: number) => cells[column] ?? "";
       rows.push({
         id: plainId(cell(id)),
-        text: cell(text === -1 ? other : text),
+        text: cell(text),
         cells: cells.filter((_, column) => column !== id && column !== depends),
         requirement: cell(requirement),
         dependsOn: cell(depends),
@@ -252,14 +264,22 @@ export function isHandoffFile(name: string): boolean {
   return /handoff\.md$/i.test(name);
 }
 
-/** The first tasks found that wait for each other, such as BP-001, BP-002, BP-001. Null when every task can start at some point. */
-export function findCircle(tasks: TracedTask[]): TracedTask[] | null {
+/** Finds the rows that a "Depends on" cell means. Two plans can both start at BP-001, so the own file comes first. */
+export function taskFinder(tasks: TracedTask[]): (need: string, from: TracedTask) => TracedTask[] {
   const byId = groupBy(tasks, (task) => idKey(task.id));
-  // Two plans can both start at BP-001, so the own file comes first. An id that still means two tasks proves no circle.
-  const target = (need: string, { file }: TracedTask) => {
+  return (need, { file }) => {
     const all = byId.get(idKey(need)) ?? [];
     const own = all.filter((task) => task.file === file);
-    const found = own.length ? own : all;
+    return own.length ? own : all;
+  };
+}
+
+/** The first tasks found that wait for each other, such as BP-001, BP-002, BP-001. Null when every task can start at some point. */
+export function findCircle(tasks: TracedTask[]): TracedTask[] | null {
+  const find = taskFinder(tasks);
+  // An id that means two tasks proves no circle.
+  const target = (need: string, task: TracedTask) => {
+    const found = find(need, task);
     return found.length === 1 ? found : [];
   };
   // Take away the tasks that can start, then those that only waited for them. A circle never empties.

@@ -104,7 +104,7 @@ export function findProblems({ documents, trace, drift, scope, context, path }: 
 }
 
 /** Where the text of an empty section comes from. Without a `fix`, the person writes it into the document itself. */
-function howToFill({ contextHeading, fromQuestions, fromType }: SectionAudit, file: string, hasContext: boolean, path: (name: string) => string): { where: string; fix?: string } {
+export function howToFill({ contextHeading, fromQuestions, fromType }: SectionAudit, file: string, hasContext: boolean, path: (name: string) => string): { where: string; fix?: string } {
   if (contextHeading && hasContext) {
     const where = path(CONTEXT_FILE);
     return { where, fix: `Fill in "${contextHeading}" in ${where}, or write N/A there. Then run beforecode sync.` };
