@@ -1,7 +1,7 @@
 {
   "name": "beforecode",
-  "version": "0.4.0",
-  "description": "Your coding agent guesses what you did not decide. BeforeCode shows you what that is, before it writes code.",
+  "version": "0.4.1",
+  "description": "Free, open-source command line tool that helps you turn a one-page idea into a software plan (PRD, test plan, task list, AGENTS.md) that an AI coding agent such as Claude Code or Codex can follow.",
   "type": "module",
   "bin": {
     "beforecode": "bin/beforecode.js"
@@ -38,11 +38,23 @@
     "LICENSE"
   ],
   "keywords": [
+    "spec-driven-development",
     "prd",
-    "documentation",
+    "product-requirements-document",
+    "requirements",
+    "requirements-traceability",
+    "software-planning",
     "project-planning",
+    "test-plan",
     "software-architecture",
+    "documentation",
     "ai-coding",
+    "coding-agents",
+    "agents-md",
+    "claude-code",
+    "codex",
+    "cursor",
+    "developer-tools",
     "qa",
     "cli"
   ],

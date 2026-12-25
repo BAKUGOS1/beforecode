@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+The commands and the plans they make are the same as in 0.4.0. This version brings the new README to npm.
+
+### Changed
+
+- The README starts with what BeforeCode is, when to use it and when something else fits better. It answers common questions and shows the total number of npm downloads.
+- The npm description and keywords say what the tool does.
+
 ## 0.4.0
 
 A plan now leads to the code: requirements, tests and tasks are linked, contradictions are found, and an agent gets one task at a time.
