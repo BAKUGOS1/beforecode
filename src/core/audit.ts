@@ -1,9 +1,10 @@
 import type { Registry, TemplateSpec } from "./pack.js";
-import { neutralize } from "./blocks.js";
+import { findBlocks, neutralize } from "./blocks.js";
 import { contextGaps, type ProjectContext } from "./context.js";
-import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
-import { hasPlaceholder, plainLine, withoutPlaceholders } from "./placeholder.js";
+import { headingKey, isDividerRow, linesToText, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
+import { hasPlaceholder, isUnknown, plainLine, withoutPlaceholders } from "./placeholder.js";
 import { parseQuestions, type Question } from "./questions.js";
+import { comesFromQuestions } from "./template.js";
 import { squash, words } from "./text.js";
 
 export const READY_SCORE = 90;
@@ -21,6 +22,10 @@ export interface SectionAudit {
   status: SectionStatus;
   /** True when the text is meant to come from the project context through sync. */
   fromContext: boolean;
+  /** True when the answer to an open question fills it through sync. */
+  fromQuestions: boolean;
+  /** True for a missing section that init can add, because it belongs to the project type. */
+  fromType: boolean;
 }
 
 export interface DocumentAudit {
@@ -99,13 +104,19 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const present = new Set(sections.map((section) => headingKey(section.title)));
   const audits: SectionAudit[] = sections.map((section) => {
     const status = isOld && samplesOnly.has(section) ? "empty" : auditSection(section, known);
-    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:(?!answer-)/.test(line.text));
-    return { title: section.title, status, fromContext };
+    const blocks = status === "empty" ? findBlocks(linesToText(section.lines)) : [];
+    const fromContext = blocks.some(({ name }) => !comesFromQuestions(name));
+    // An empty block belongs to a question that was settled somewhere else, so no answer will fill it.
+    const fromQuestions = blocks.some(({ name, body }) => comesFromQuestions(name) && body !== "" && isUnknown(body));
+    return { title: section.title, status, fromContext, fromQuestions, fromType: false };
   });
   for (const group of template.required) {
-    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing", fromContext: false });
+    if (!group.some((title) => present.has(headingKey(title)))) audits.push({ title: group[0]!, status: "missing", fromContext: false, fromQuestions: false, fromType: template.added?.includes(group[0]!) ?? false });
   }
-  return audits;
+  // Another type asked for these sections, and nobody wrote anything into them.
+  const needed = new Set(template.required.flat().map(headingKey));
+  const unused = new Set(parseOutline(template.otherTypes ?? "").sections.map(({ title }) => headingKey(title)).filter((key) => !needed.has(key)));
+  return audits.filter(({ title, status }) => status !== "empty" || !unused.has(headingKey(title)));
 }
 
 interface KnownText {
@@ -114,7 +125,7 @@ interface KnownText {
 }
 
 function knownText(template: TemplateSpec, samples: string[]): KnownText {
-  const lines = [...template.content.split(/\r?\n/), ...samples];
+  const lines = [...template.content.split(/\r?\n/), ...(template.otherTypes ?? "").split(/\r?\n/), ...samples];
   return {
     lines: new Set(lines.map(comparable).filter(Boolean)),
     // "- Login: TBD" leaves "- Login:" behind when only the TBD is deleted. That is still a gap.

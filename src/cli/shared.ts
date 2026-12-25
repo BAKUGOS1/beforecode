@@ -46,6 +46,7 @@ const VERBS = { create: ["Created", "Would create"], update: ["Updated", "Would 
 
 export function writeReport(result: WriteResult): string[] {
   const lines = result.changes.map((change) => `${VERBS[change.action][result.dryRun ? 1 : 0]} ${change.path}`);
+  lines.push(...result.added.map(({ file, kind, text }) => `${result.dryRun ? "Would add" : "Added"} the ${kind} "${text}" to ${file}`));
   if (result.docsMoved) lines.push(`Documentation folder: ${result.docsMoved.from} -> ${result.docsMoved.to}`);
   if (result.skipped.length) lines.push(`Kept ${plural(result.skipped.length, "existing file")} unchanged`);
   if (result.backup) lines.push(`Old versions saved in ${result.backup}`);
@@ -57,6 +58,7 @@ export function writeData(result: WriteResult): Record<string, unknown> {
   return {
     dryRun: result.dryRun,
     changes: result.changes.map(({ path, action }) => ({ path, action })),
+    added: result.added,
     skipped: result.skipped,
     backup: result.backup,
     docsMoved: result.docsMoved

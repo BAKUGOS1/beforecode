@@ -3,6 +3,7 @@ import { formatList, formatText, type ProjectContext } from "./context.js";
 import { isUnknown } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings } from "./markdown.js";
+import type { Question } from "./questions.js";
 
 export interface HandoffInput {
   context: ProjectContext;
@@ -38,7 +39,13 @@ function openQuestions({ audit }: HandoffInput): string {
 
 function decisions({ audit }: HandoffInput): string[] {
   const answered = audit.questions.filter((question) => question.answer);
-  return answered.length ? ["### Decisions", answered.map(({ text, answer }) => `- ${neutralize(text)} **${neutralize(answer!)}**`).join("\n")] : [];
+  return answered.length ? ["### Decisions", answered.map(decision).join("\n").trimEnd()] : [];
+}
+
+/** A list or a table stands below its question, because on one line nobody can tell its items apart. */
+function decision({ text, answer, formatted }: Question): string {
+  if (!formatted?.includes("\n")) return `- ${neutralize(text)} **${neutralize(answer!)}**`;
+  return `- ${neutralize(text)}\n\n${demoteHeadings(formatted, 4).replace(/^(?=.)/gm, "  ")}\n`;
 }
 
 function readingOrder(input: HandoffInput): string {

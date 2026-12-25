@@ -1,5 +1,5 @@
 import { BeforeCodeError } from "../../errors.js";
-import type { ProjectAudit } from "../../core/audit.js";
+import type { ProjectAudit, SectionAudit } from "../../core/audit.js";
 import { CONTEXT_FILE, DEFAULT_NAME } from "../../core/context.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
@@ -29,7 +29,7 @@ export const doctor: Command = {
     for (const doc of weak) {
       text.push("", `${doc.file}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
       for (const section of doc.sections) {
-        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${section.fromContext && project.hasContext ? " (comes from the project context)" : ""}`);
+        if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${sourceNote(section, audit, project)}`);
       }
     }
     if (audit.missing.length) text.push("", "Missing documents:", ...audit.missing.map((name) => `  - ${name}`));
@@ -42,6 +42,11 @@ export const doctor: Command = {
     return { text, data: { ...auditData(project, audit), outdated, unmanaged, syncProblem, handoff, config: project.hasConfig, nextSteps: steps }, exitCode };
   }
 };
+
+function sourceNote(section: SectionAudit, audit: ProjectAudit, project: Project): string {
+  if (section.fromContext && project.hasContext) return " (comes from the project context)";
+  return section.fromQuestions && audit.openQuestions ? ` (comes from ${project.path(QUESTIONS_FILE)})` : "";
+}
 
 interface SyncPreview extends Pick<SyncReport, "unmanaged" | "moved"> {
   outdated: string[];
@@ -78,8 +83,10 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, mov
     steps.push(`Replace what is still TBD in ${context}, or write N/A there, then run beforecode sync. It fills: ${fromContext.join(", ")}.`);
   }
 
-  if (audit.missing.length) {
-    const count = plural(audit.missing.length, "missing document");
+  // Before the first init, the files are the person's own, and init does not add sections to them.
+  const added = project.hasConfig ? open.filter((section) => section.fromType).length : 0;
+  if (audit.missing.length || added) {
+    const count = [...(audit.missing.length ? [plural(audit.missing.length, "missing document")] : []), ...(added ? [plural(added, "missing section")] : [])].join(" and ");
     if (project.savedType === audit.type) steps.push(`Run beforecode init to add ${count}.`);
     else if (project.hasContext) steps.push(`To plan a "${audit.type}" project, change the Project Type in ${context}, then run beforecode init to add ${count}.`);
     else steps.push(`Run beforecode init --type ${audit.type} to add ${count}.`);
@@ -87,7 +94,7 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, mov
   if (audit.openQuestions) {
     steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.path(QUESTIONS_FILE)}. Write "Answer: ..." below a question, or tick its box.`);
   }
-  if (open.some((section) => !(section.fromContext && project.hasContext))) {
+  if (open.some((section) => !(section.fromType && added) && !(section.fromContext && project.hasContext) && !(section.fromQuestions && audit.openQuestions))) {
     steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
   }
 

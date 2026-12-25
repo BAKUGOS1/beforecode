@@ -19,6 +19,10 @@ export interface TemplateSpec {
   /** A project can have many of these, such as one record for each decision. */
   repeatable: boolean;
   content: string;
+  /** The sections in the content that come from the project type. */
+  added?: string[];
+  /** What other project types add to this template. After a change of type it can still be in a document. */
+  otherTypes?: string;
   pack: string;
 }
 
@@ -288,12 +292,15 @@ export class Registry {
   /** A template as a project type sees it. This is the only place that knows about the sections a type adds. */
   templateFor(type: string, name: string): TemplateSpec {
     const template = this.template(name);
-    const added = this.type(type).sections.find((item) => item.template === name);
-    if (!added) return template;
+    const own = this.type(type).sections.find((item) => item.template === name);
+    const others = [...this.types.values()].flatMap((item) => item.sections).filter((item) => item.template === name && item !== own);
+    const added = parseOutline(own?.content ?? "").sections.map(({ title }) => title);
     return {
       ...template,
-      content: `${template.content.trimEnd()}\n\n${added.content.trim()}\n`,
-      required: [...template.required, ...parseOutline(added.content).sections.map(({ title }) => [title])]
+      content: own ? `${template.content.trimEnd()}\n\n${own.content.trim()}\n` : template.content,
+      required: [...template.required, ...added.map((title) => [title])],
+      added,
+      otherTypes: others.map(({ content }) => content.trim()).join("\n\n")
     };
   }
 

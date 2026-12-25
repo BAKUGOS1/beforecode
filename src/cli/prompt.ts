@@ -12,20 +12,23 @@ export async function askForContext(io: Io, registry: Registry, defaults: Projec
     terminal.once("close", () => reject(new BeforeCodeError("CANCELLED", "Stopped. Nothing was written.")));
   });
   closed.catch(() => undefined);
-  const ask = async (label: string, fallback = "") => {
+  /** `guess` says what happens without an answer, for a question that BeforeCode can answer itself. */
+  const ask = async (label: string, fallback = "", guess = "") => {
     const answer = await Promise.race([terminal.question(`${label}${fallback ? ` [${fallback}]` : ""}: `), closed]);
+    // There is no place for a note about something that is guessed.
+    const isOpen = guess ? startsUndecided(answer) : isUnknown(answer);
     if (answer.trim() && startsUndecided(answer)) {
-      const reading = fallback ? `so this stays "${fallback}"` : "so this stays open";
-      io.stdout.write(isUnknown(answer) ? `Understood as "not decided yet", ${reading}.\n` : "Saved as a note. It still counts as not decided.\n");
+      const reading = fallback ? `this stays "${fallback}"` : guess || "this stays open";
+      io.stdout.write(isOpen ? `Understood as "not decided yet", so ${reading}.\n` : "Saved as a note. It still counts as not decided.\n");
     }
     // "Not sure" is the same as pressing Enter.
-    return isUnknown(answer) ? fallback : answer.trim();
+    return isOpen ? fallback : answer.trim();
   };
 
   const askType = async () => {
     io.stdout.write(`Project types: ${[...registry.types.keys()].join(", ")}\n`);
     for (;;) {
-      const answer = await ask("Project type (Enter to guess it from the idea)", defaults.projectType);
+      const answer = await ask("Project type (Enter to guess it from the idea)", defaults.projectType, "BeforeCode will guess it from the idea");
       const type = answer && registry.findType(answer)?.name;
       if (type !== undefined) return type;
       io.stdout.write(`"${answer}" is not in the list. Choose one of the names above, or press Enter.\n`);

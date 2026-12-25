@@ -220,6 +220,7 @@ test("thousands of answers and commands are read quickly", () => {
   const started = Date.now();
   parseIdeaDocument("## Security\n\n- x\n".repeat(20_000));
   parseIdeaDocument(`## Setup\n\n${"make a ".repeat(5_000)}\n\n${"## Setup\n\nnpm ci \\\n".repeat(1_000)}`);
+  parseIdeaDocument(`## Commands\n\nnpm ci ${"1".repeat(50_000)}\`x\n${"`npm run ".repeat(5_000)}`);
   collectAnswers(renderQuestionsDocument(context(), { answers: new Map([["limits", "- x\n".repeat(20_000).trim()]]) }));
   assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms`);
 });
@@ -231,4 +232,112 @@ test("the interview asks for goals and says how it read an answer that sounds un
     assert.match(out, /What problem does it solve\?: Understood as "not decided yet", so this stays open\.\n/);
     assert.match(out, /Must-have features[^\n]*: Saved as a note\. It still counts as not decided\.\n/);
     assert.match(await box.read(CONTEXT), /## Goals\n\n- Nobody forgets a bill\n/);
+  }));
+
+const PANTRY = `# Pantry
+
+What is in the kitchen.
+
+## Screens
+
+- Shelf list
+- Add item
+
+## Data model
+
+| Table | Fields |
+|---|---|
+| item | name, amount |
+
+## Success metrics
+
+- 100 families
+- 80% open it weekly
+`;
+
+test("an answer with several lines keeps them in AGENTS.md, and no fact leaves the documents", () =>
+  Sandbox.use(async (box) => {
+    await box.write("idea.md", PANTRY);
+    await box.ok("start", "--from", "idea.md", "--type", "small");
+    const { idea } = parseContextDocument(await box.read(CONTEXT));
+    assert.equal(idea, "What is in the kitchen.\n\n### Screens\n\n- Shelf list\n- Add item\n\n### Data model\n\n| Table | Fields |\n|---|---|\n| item | name, amount |", "no document of a small app shows these two");
+    await box.ok("handoff");
+    const agents = await box.read("AGENTS.md");
+    assert.match(agents, /- What is the main success metric for v1\?\n\n {2}- 100 families\n {2}- 80% open it weekly\n\n- Which screens/);
+    assert.match(agents, /audited\?\n\n {2}\| Table \| Fields \|\n {2}\|---\|---\|\n {2}\| item \| name, amount \|\n\n###/);
+    assert.match(await box.ok("sync"), /already up to date/);
+
+    await box.ok("start", "--from", "idea.md", "--type", "saas", "--force");
+    assert.equal(parseContextDocument(await box.read(CONTEXT)).idea, "What is in the kitchen.", "a SaaS plan has a place for each of them");
+  }));
+
+test("the commands of a product stay in the idea, and only commands of the project are taken", () => {
+  const read = (title: string, body: string) => parseIdeaDetails(`# Shiplog\n\nA changelog.\n\n## ${title}\n\n${body}\n`);
+  const kept: [string, string][] = [
+    ["Commands", "- `npx shiplog init` creates the config file\n- `npx shiplog publish` opens a GitHub release"],
+    ["Commands", "- `npm install -g shiplog` puts it on your computer"],
+    ["Commands", "- npm test runs the tests of the user"],
+    ["Commands", "- `npm ci`\n- `shiplog draft`"],
+    ["Setup", "The owner mounts two cameras and connects docker containers that we ship on a small box."],
+    ["Setup", "Bundle prices are set by the owner, and python developers can add more."],
+    ["How to run", "- `npx shiplog init`"]
+  ];
+  for (const [title, body] of kept) {
+    const { context, notUsed } = read(title, body);
+    assert.deepEqual([context.commands, context.idea.includes(body), notUsed.map((item) => item.section)], [[], true, [title]], body);
+  }
+  const lines = ["npm ci && npm test", "npm run build:web", "pnpm test --watch", "pip install -r requirements.txt", "docker compose up -d", "make test", "go test ./...", "python -m pytest", "`cargo test`", "Tests: pytest", "./gradlew build", "npx playwright test --ui", "npm run dev # port 3000"];
+  assert.deepEqual(read("Commands", lines.map((line) => `- ${line}`).join("\n")).context.commands, lines);
+});
+
+test("the sign of a prompt is not a part of the command", () => {
+  const read = (body: string) => parseIdeaDocument(`# Khata\n\nA ledger.\n\n## How to run\n\n${body}\n`).commands;
+  assert.deepEqual(read("> npm install\n>\n> npm start"), ["npm install", "npm start"]);
+  assert.deepEqual(read("```\nPS C:\\Users\\my name\\app> npm ci\nC:\\app>npm test\nPS> npm start\n$ npm run dev > log.txt\n```"), ["npm ci", "npm test", "npm start", "npm run dev > log.txt"]);
+  assert.deepEqual(read("- $ npm ci\n- `> npm test`\n- $HOME/run.sh"), ["npm ci", "`npm test`", "$HOME/run.sh"]);
+});
+
+test("doctor and sync name the questions file for the parts that an answer fills", () =>
+  Sandbox.use(async (box) => {
+    await box.ok("start", "--type", "small", "--idea", "Bills");
+    const doctor = await box.ok("doctor");
+    assert.match(doctor, /- Success Criteria: empty \(comes from docs\/01-open-questions\.md\)/);
+    assert.match(doctor, /- Goals: empty \(comes from the project context\)/);
+    await box.ok("add", "permission-matrix");
+    assert.match(await box.ok("doctor"), /- Roles: empty \(comes from the project context\)/);
+
+    // Ticked without an answer: nothing will fill the section, so it is one to write.
+    await box.edit(QUESTIONS, /- \[ \](?= What is the main success)/, "- [x]");
+    await box.edit(QUESTIONS, /(?<=question:metric -->\n) {2}- Answer: TBD\n/, "");
+    await box.ok("sync");
+    assert.match(await box.ok("doctor"), /- Success Criteria: empty\n/);
+
+    await box.edit("docs/04-prd.md", /(?<=answer-metric \w+ -->\n)/, "Half of them come back\n");
+    await reply(box, "limits", "Opens in a second");
+    await box.edit(QUESTIONS, /(?<=question:metric -->\n)/, "  - Answer: 100 families\n");
+    assert.match(await box.ok("sync"), /- docs\/04-prd\.md: answer-metric\nTo take the value from docs\/01-open-questions\.md again, delete/);
+    await box.edit("docs/04-prd.md", /(?<=beforecode:idea \w+ -->\n)Bills/, "My bills");
+    await box.edit(CONTEXT, "Bills", "All bills");
+    assert.match(await box.ok("sync"), /To take the value from docs\/00-project-context\.md or docs\/01-open-questions\.md again/);
+  }));
+
+test("when only answers are missing, doctor does not ask to fill in the sections as well", () =>
+  Sandbox.use(async (box) => {
+    await box.ok("start", "--type", "small", "--idea", "Bills");
+    await box.finish();
+    for (const name of ["03-project-brief.md", "04-prd.md"]) await box.edit(`docs/${name}`, /(?<=beforecode:answer-metric) \w+ -->\n[^\n]+/, " fc828d16 -->\nTBD");
+    await reply(box, "metric", "TBD");
+    const doctor = await box.ok("doctor");
+    assert.match(doctor, /Answer 1 open question in/);
+    assert.doesNotMatch(doctor, /Fill in the other sections/);
+  }));
+
+test("a project type that nobody knows yet is guessed, and the interview says so", () =>
+  Sandbox.use(async (box) => {
+    for (const answer of ["dont know", "TBD, ask Ravi"]) {
+      const { out, code, err } = await box.answer(["Demo", "Bills", "", "", "", answer, "", "", "", "", ""], "start", "--force");
+      assert.equal(code, 0, err);
+      assert.match(out, /Project type [^\n]*: Understood as "not decided yet", so BeforeCode will guess it from the idea\.\n/);
+      assert.doesNotMatch(out, /stays open|not in the list|Saved as a note/);
+    }
   }));

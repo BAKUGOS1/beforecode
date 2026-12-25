@@ -1,7 +1,8 @@
 import { BULLET, CONTEXT_FILE, SENTENCE, UNKNOWN, contextTitle, formatText, isSettled, parseContextDocument, parseListSection, setContextField, type ProjectContext } from "./context.js";
-import { RULE, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
+import { appendText } from "./blocks.js";
+import { RULE, headingKey, parseHeading, scanLines, stripComments, type Line } from "./markdown.js";
 import { isDecided, isUnknown } from "./placeholder.js";
-import { joinRaw, splitRaw, squash } from "./text.js";
+import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const QUESTIONS_FILE = "01-open-questions.md";
 
@@ -44,6 +45,8 @@ export interface Question {
   text: string;
   /** What the person wrote, or null when the box was only ticked. */
   answer: string | null;
+  /** The same with its lines, lists and tables, ready for a document. */
+  formatted: string | null;
   answered: boolean;
 }
 
@@ -69,13 +72,43 @@ export function renderQuestionsDocument(context: ProjectContext, { answers = new
       "Write the answer in place of TBD, or tick the box once it is settled somewhere else."
   ];
   for (const group of new Set(all.map((question) => question.group))) {
-    const questions = all.filter((question) => question.group === group).map(({ id, text, field }) => {
-      const answer = field ? (isSettled(context[field]) ? POINTER : UNKNOWN) : answers.get(id) ?? UNKNOWN;
-      return `- [${isDecided(answer) ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
+    const questions = all.filter((question) => question.group === group).map((question) => {
+      const { id, field } = question;
+      return renderQuestion(question, field ? (isSettled(context[field]) ? POINTER : UNKNOWN) : answers.get(id) ?? UNKNOWN);
     });
     parts.push(`## ${group}`, questions.join("\n"));
   }
   return `${parts.join("\n\n")}\n`;
+}
+
+function renderQuestion({ id, text }: TypeQuestion, answer: string): string {
+  return `- [${isDecided(answer) ? "x" : " "}] ${text} <!-- question:${id} -->\n  - Answer:${belowLabel(answer)}`;
+}
+
+/** Adds the questions that the file does not have yet, each one to its group. Every other byte stays. */
+export function addQuestions(markdown: string, questions: TypeQuestion[]): { content: string; added: TypeQuestion[] } {
+  const known = new Set(scanQuestions(markdown).flatMap(({ id, spec, text }) => [id, spec?.id, text]));
+  const added = questions.filter(({ id, text }) => !known.has(id) && !known.has(text));
+  return { content: added.reduce(addQuestion, markdown), added };
+}
+
+function addQuestion(markdown: string, question: TypeQuestion): string {
+  const text = renderQuestion(question, UNKNOWN);
+  const lines = scanLines(markdown);
+  const isGroup = (line: Line) => parseHeading(line)?.level === 2 && headingKey(parseHeading(line)!.title) === headingKey(question.group);
+  const heading = lines.findIndex(isGroup);
+  if (heading !== -1) {
+    const next = lines.findIndex((line, index) => index > heading && (parseHeading(line)?.level ?? 3) <= 2);
+    const last = lines.slice(0, next === -1 ? undefined : next).findLastIndex((line) => line.text.trim());
+    const eol = detectEol(markdown);
+    const raw = splitRaw(markdown);
+    const gap = last === heading ? eol : "";
+    raw[last]!.end = `${raw[last]!.end || eol}${gap}${text.replaceAll("\n", eol)}${eol}`;
+    const content = joinRaw(raw);
+    // An answer with an open code block would swallow the question.
+    if (scanQuestions(content).some(({ id }) => id === question.id)) return content;
+  }
+  return appendText(markdown, `## ${question.group}\n\n${text}`);
 }
 
 /** One line stands beside "Answer:". A longer text goes below it, far enough to the right to belong to it. */
@@ -84,7 +117,7 @@ function belowLabel(answer: string): string {
   return `\n${answer.replace(/^(?=.)/gm, "    ")}`;
 }
 
-interface ParsedQuestion extends Question {
+interface ParsedQuestion extends Omit<Question, "formatted"> {
   line: number;
   /** The line with the "Answer:" label. */
   answerLine: number | null;
@@ -195,7 +228,7 @@ function readAnswer(lines: Line[], question: ParsedQuestion, end: number): strin
 }
 
 export function parseQuestions(markdown: string): Question[] {
-  return scanQuestions(markdown).map(({ id, text, answer, answered }) => ({ id, text, answer, answered }));
+  return scanQuestions(markdown).map(({ id, text, answer, answered, body }) => ({ id, text, answer, formatted: answer === null ? null : formatText(body), answered }));
 }
 
 /**

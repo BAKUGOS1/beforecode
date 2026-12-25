@@ -5,6 +5,7 @@ import test from "node:test";
 import { findDocuments } from "../src/core/audit.js";
 import { headingKey, parseOutline } from "../src/core/markdown.js";
 import { lintTemplates, parseManifest } from "../src/core/pack.js";
+import { addQuestions } from "../src/core/questions.js";
 import { PACKAGE_ROOT } from "../src/workspace/package-info.js";
 import { loadRegistry } from "../src/workspace/packs.js";
 import { Sandbox } from "./helpers.js";
@@ -160,3 +161,91 @@ test("only a repeatable document takes a name", () =>
     assert.deepEqual(findDocuments(record, ["002-decision-record.md", "adr-7-queue.md", "decision-record-queue.md", "decisions.md"]), ["002-decision-record.md", "adr-7-queue.md", "decision-record-queue.md"]);
     assert.deepEqual(findDocuments(registry.template("prd"), ["05-prd.md", "06-prd.md", "prd-old.md"]), ["05-prd.md"]);
   }));
+
+/** Edits the type the way the text of start tells people to. */
+const changeType = (box: Sandbox, from: string, to: string) => box.edit("docs/00-project-context.md", `## Project Type\n\n${from}\n`, `## Project Type\n\n${to}\n`);
+const auditOf = async (box: Sandbox, template: string) => (await box.json("check")).documents.find((doc: any) => doc.template === template);
+
+test("after a change of type, init adds the sections of the new type and changes nothing else", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "saas");
+    await box.write("docs/06-ux-flows.md", (await box.read("docs/06-ux-flows.md")).replace("## Entry Points", "My own words\n\n## Entry Points").trimEnd().replaceAll("\n", "\r\n"));
+    const before = await box.read("docs/06-ux-flows.md");
+    await changeType(box, "saas", "mobile");
+    assert.match(await box.ok("doctor"), /Run beforecode init to add 3 missing sections\./);
+    assert.match(await box.ok("init", "--dry-run"), /Would add the section "Store Release" to docs\/13-deployment-plan\.md/);
+    assert.equal(await box.read("docs/06-ux-flows.md"), before);
+
+    const out = await box.ok("init");
+    assert.match(out, /Added the section "Offline and Slow Network" to docs\/06-ux-flows\.md\nAdded the section "Device Permissions" to docs\/06-ux-flows\.md\n/);
+    assert.match(out, /Kept 7 existing files unchanged\nOld versions saved in/);
+    const after = await box.read("docs/06-ux-flows.md");
+    assert.ok(after.startsWith(`${before}\r\n\r\n## Offline and Slow Network\r\n\r\n<!-- `));
+    assert.doesNotMatch(after, /[^\r]\n|\{\{/);
+    assert.deepEqual((await auditOf(box, "ux-flows")).sections.filter((item: any) => item.status === "missing"), []);
+    assert.doesNotMatch(await box.ok("doctor"), /beforecode init/);
+    assert.deepEqual((await box.json("init")).changes, []);
+  }));
+
+test("init completes a finished plan from before the sections, but not the files of a folder without a plan", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "crm");
+    await box.finish();
+    for (const name of ["05-prd.md", "08-database-schema.md"]) await box.edit(`docs/${name}`, /\n## (?:Record Lifecycle|Data Import and Migration)\n[\s\S]*/, "");
+    const own = await box.read("docs/05-prd.md");
+    assert.ok((await box.json("check")).score < 100);
+    const { added } = await box.json("init");
+    assert.deepEqual(added.map((item: any) => [item.file, item.kind, item.text]), [["docs/05-prd.md", "section", "Record Lifecycle"], ["docs/08-database-schema.md", "section", "Data Import and Migration"]]);
+    await box.finish();
+    assert.equal((await box.json("check")).score, 100);
+
+    await box.write("other/docs/prd.md", own);
+    const other = Object.assign(Object.create(box), { cwd: join(box.cwd, "other") }) as Sandbox;
+    await other.ok("init", "--here", "--type", "crm");
+    assert.equal(await other.read("docs/prd.md"), own, "the first run does not touch what was there");
+  }));
+
+test("sections of another type that nobody filled in do not count", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "saas");
+    const before = await auditOf(box, "prd");
+    assert.ok(before.sections.some((item: any) => item.title === "Plans and Billing Limits" && item.status === "empty"));
+    await changeType(box, "saas", "mobile");
+    await box.ok("init");
+    const titles = async () => (await auditOf(box, "prd")).sections.map((item: any) => `${item.title}: ${item.status}`);
+    assert.ok(!(await titles()).some((title: string) => title.startsWith("Plans")));
+    await box.edit("docs/05-prd.md", "- A payment fails: TBD", "- A payment fails: the customer keeps access for a week");
+    assert.ok((await titles()).includes("Plans and Billing Limits: partial"), "what a person wrote stays in sight");
+  }));
+
+test("the question of a type reaches a plan that was made without it", () =>
+  Sandbox.use(async (box) => {
+    const file = "docs/01-open-questions.md";
+    await start(box, "saas");
+    const before = await box.read(file);
+    await changeType(box, "saas", "ai-agent");
+    assert.match(await box.ok("init"), /Added the question "What must the agent never do, even when a user asks for it\?" to docs\/01-open-questions\.md/);
+    const after = await box.read(file);
+    const added = "- [ ] What must the agent never do, even when a user asks for it? <!-- question:agent-never -->\n  - Answer: TBD\n";
+    assert.equal(after, before.replace("\n## Users and UX", () => `${added}\n## Users and UX`));
+    assert.deepEqual((await box.json("init")).changes, [], "a second run has nothing to add");
+
+    // The same document in a plan of another type brings its question along.
+    await rm(join(box.cwd, "docs"), { recursive: true });
+    await start(box, "small", "--force");
+    await box.ok("add", "agent-design");
+    assert.ok((await box.read(file)).includes(added));
+    await box.edit(file, added, "");
+    await box.ok("add", "agent-design");
+    assert.ok(!(await box.read(file)).includes(added), "a question is not added for a document that was there already");
+  }));
+
+test("a question finds its group, or gets a new one", () => {
+  const ask = (markdown: string, group = "Product") => addQuestions(markdown, [{ id: "why", group, text: "Why?" }]).content;
+  const line = "- [ ] Why? <!-- question:why -->\n  - Answer: TBD\n";
+  assert.equal(ask("## 1. Product"), `## 1. Product\n\n${line}`);
+  assert.equal(ask("## Product\r\n\r\n- [ ] A?\r\n\r\n\r\n## Next\r\n"), `## Product\r\n\r\n- [ ] A?\r\n${line.replaceAll("\n", "\r\n")}\r\n\r\n## Next\r\n`);
+  assert.equal(ask("## Product\n\n- [x] A?\n", "Safety"), `## Product\n\n- [x] A?\n\n## Safety\n\n${line}`);
+  assert.equal(ask("## Product\n\n- [x] A?\n  - Answer:\n```\nopen\n"), `## Product\n\n- [x] A?\n  - Answer:\n\`\`\`\nopen\n\`\`\`\n\n## Product\n\n${line}`);
+  for (const known of [line, "- [x] Why?\n"]) assert.equal(ask(known), known);
+});

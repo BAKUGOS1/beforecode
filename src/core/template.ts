@@ -1,4 +1,4 @@
-import { blockState, findBlocks, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
+import { appendText, blockState, findBlocks, neutralize, renderBlock, replaceBlocks, type Block } from "./blocks.js";
 import { UNKNOWN, formatValue, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, linesToText, parseOutline, splitRow, tableCell } from "./markdown.js";
 import { isDecided, isUnknown } from "./placeholder.js";
@@ -28,12 +28,21 @@ const ANSWER = /^answer-(.+)$/;
 /** Blocks that documents made with 0.3 do not have. Nobody can tell whether a person deleted one or never had it. */
 const NEWER = /^(?:goals|commands|answer-.+)$/;
 
+/** The context field that a block shows, also when it is the answer to a question. */
+function blockField(name: string): keyof ProjectContext | undefined {
+  const answer = ANSWER.exec(name)?.[1];
+  return answer === undefined ? BLOCK_FIELDS.get(name) : QUESTIONS.find((question) => question.id === answer)?.field;
+}
+
+/** True when only the questions file fills this block, and not the project context. */
+export function comesFromQuestions(name: string): boolean {
+  return ANSWER.test(name) && !blockField(name);
+}
+
 /** Null means that nothing is known about this block, so it stays as it is. */
 function blockValue(name: string, context: ProjectContext, answers: Answers): string | null {
-  const answer = ANSWER.exec(name)?.[1];
-  const field = answer === undefined ? BLOCK_FIELDS.get(name) : QUESTIONS.find((question) => question.id === answer)?.field;
-  if (field) return formatValue(context[field]);
-  return answers.get(answer ?? "") ?? null;
+  const field = blockField(name);
+  return field ? formatValue(context[field]) : answers.get(ANSWER.exec(name)?.[1] ?? "") ?? null;
 }
 
 export function renderTemplate(template: string, context: ProjectContext, answers: Answers = new Map()): string {
@@ -70,6 +79,17 @@ export interface SyncResult {
   conflicts: RequirementConflict[];
 }
 
+/** The names of the blocks that a template asks for. */
+export function templateBlocks(template: string): string[] {
+  return [...template.matchAll(/\{\{\s*block:([a-z0-9-]+)\s*\}\}/g)].map((match) => match[1]!);
+}
+
+/** Adds sections of a finished template to the end of a document that lacks them. */
+export function addSections(document: string, finished: string, titles: string[]): string {
+  const sections = parseOutline(finished).sections.filter(({ title }) => titles.includes(title));
+  return appendText(document, sections.map(({ title, lines }) => `## ${title}\n\n${linesToText(lines)}`).join("\n\n"));
+}
+
 /** The managed blocks that a document from this template should have, but does not. Newer blocks are not counted. */
 export function missingBlocks(template: string, document: string): string[] {
   const found = new Set(findBlocks(document).map((block) => block.name));
@@ -77,9 +97,8 @@ export function missingBlocks(template: string, document: string): string[] {
   // Documents from v0.2 have a "Source Context" section and never had markers.
   const isOld = headings.has("source context");
   const missing = parseOutline(template).sections.flatMap((section) => {
-    const names = [...linesToText(section.lines).matchAll(/\{\{\s*block:([a-z0-9-]+)\s*\}\}/g)].map((match) => match[1]!);
     // Deleting a whole section is a decision. Deleting only its markers cuts it off from sync.
-    return !isOld && !headings.has(headingKey(section.title)) ? [] : names;
+    return !isOld && !headings.has(headingKey(section.title)) ? [] : templateBlocks(linesToText(section.lines));
   });
   return [...new Set(missing)].filter((name) => !found.has(name) && !NEWER.test(name));
 }

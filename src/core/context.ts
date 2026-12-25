@@ -55,6 +55,8 @@ export interface ParsedIdea extends ParsedContext {
   understood: { field: string; heading: string }[];
   /** Text that answers an open question, by the id of the question. */
   answers: Map<string, string>;
+  /** The sections that each answer was made from, as they were written. */
+  answerSections: Map<string, string>;
 }
 
 export function emptyContext(): ProjectContext {
@@ -182,24 +184,27 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
   return result(paragraphs.flatMap((paragraph) => (SENTENCE.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
+/** "$ npm test", "> npm test" or "PS C:\\app> npm test". With the sign in front, a shell would write into a file named npm. */
+const PROMPT = /^(`?)(?:\$\s+|PS [^>]*>\s*|[A-Za-z]:\\[^>\s]*>\s*|(?:PS)?>\s*)/;
+
 /** Commands are read line by line, also in a code block. Their commas and full stops belong to them. */
 function parseCommands(lines: Line[]): { items: string[]; rest: string } {
   const items: string[] = [];
   const rest: string[] = [];
   let comment = "";
   for (const line of lines) {
-    const text = line.text.trim();
+    const text = line.text.trim().replace(PROMPT, "$1");
     const last = items.at(-1);
     if (!text || (line.code && /^(?:`{3,}|~{3,})/.test(text))) continue;
     if (line.code && last?.endsWith("\\")) items[items.length - 1] = `${last.slice(0, -1).trim()} ${text}`;
     // "# install" above a command stays with it, so no word gets lost.
     else if (line.code && text.startsWith("#")) comment += ` ${text}`;
     else if (line.code) {
-      items.push(text.replace(/^\$ /, "") + comment);
+      items.push(text + comment);
       comment = "";
     } else if (parseHeading(line) || RULE.test(text) || splitRow(text)) rest.push(line.text);
     else if (last !== undefined && /^\s/.test(line.text) && !BULLET.test(line.text)) items[items.length - 1] = `${last} ${text}`;
-    else items.push(BULLET.exec(text)?.[2] ?? text);
+    else items.push((BULLET.exec(text)?.[2] ?? text).replace(PROMPT, "$1"));
   }
   return { items: cleanList(comment ? [...items, comment] : items), rest: rest.join("\n") };
 }
@@ -328,11 +333,31 @@ function isVersionNote({ title, lines }: Section): boolean {
   return /\bmvp\b/i.test(title) && !lines.some((line) => BULLET.test(line.text)) && parseListSection(lines, "features").items.length < 2;
 }
 
-const RUNS = /\b(?:npm|npx|pnpm|yarn|bun|deno|cargo|docker|pytest|pip3?|python3?|poetry|uv|composer|flutter|gradle|mvn|dotnet|bundle|rake) [\w.-]|\bgo (?:build|get|run|test|vet)\b|(?:^|`|\s)(?:make [a-z][\w-]*\s*$|node [\w./-]+\.|\.{0,2}\/[\w./-]+\.sh\b)/m;
+/** What people type to install, run, test and build a project. A bare tool name is not enough: "docker containers" is prose. */
+const COMMAND = [
+  "(?:npm|pnpm|yarn|bun) (?:ci|i|install|test|t|start|dev|build|lint|run [\\w:.-]+)",
+  "npx (?:playwright test|cypress run|vitest(?: run)?|jest|eslint|prettier|tsc|prisma (?:generate|migrate|db))",
+  "deno (?:run|test|task [\\w:.-]+)",
+  "(?:docker|podman) (?:build|run|compose (?:up|build|run))|docker-compose (?:up|build|run)",
+  "(?:cargo|go|dotnet|flutter|swift) (?:build|run|test|vet|clippy|restore|analyze|pub get)",
+  "(?:pip3?|poetry|uv|composer|bundle) (?:install|sync|test|(?:run|exec|pip) [\\w:.-]+)",
+  "python3? (?:-m [\\w.]+|[\\w./\\\\-]+\\.py)|node [\\w./\\\\-]+\\.[cm]?[jt]s|pytest|tox",
+  "(?:mvn|gradle|\\.[\\\\/]gradlew) [\\w:.-]+|(?:make|rake) [a-z][\\w:-]*",
+  "(?:bash |sh )?(?:\\.{1,2}/)?[\\w./-]+\\.sh"
+].join("|");
+const NAMED = "(?:[\\p{L}\\p{N} ]{1,20}: *|[Rr]un )?";
+/** A line that starts with a command, or that shows one as code. */
+const HAS_COMMAND = new RegExp(`(?:^${NAMED}|\`)(?:${COMMAND})(?![\\w-])`, "u");
+/** Nothing but a command. Its options and paths hold a sign or a digit, and plain words after it explain something. */
+const IS_COMMAND = new RegExp(`^${NAMED}\`?(?:${COMMAND})(?: (?=[^\\s\`]*[^\\s\`\\p{L}])[^\\s\`]+)*\`?(?: #.*)?$`, "u");
 
-/** "Setup" can hold commands, but also "two cameras above the counter". */
-function holdsCommands({ lines }: Section): boolean {
-  return RUNS.test(linesToText(lines));
+/**
+ * "Setup" can hold commands, but also "two cameras above the counter". The "Commands" of a command line
+ * tool or a chat bot are its features, so below that heading every line must be a command of the project.
+ */
+function holdsCommands(section: Section, isExact: boolean): boolean {
+  const { items, rest } = parseCommands(section.lines);
+  return isExact ? !rest && items.every((item) => item.split(/ (?:&&|;) /).every((part) => IS_COMMAND.test(part))) : items.some((item) => HAS_COMMAND.test(item));
 }
 
 /** Picks one section for each field: the closest name wins, then the first one. Commands can stand below "Setup" and "Tests". */
@@ -343,7 +368,7 @@ function chooseSections(sections: Section[]): Map<Section, Field> {
     const match = findField(section.title);
     if (!match) continue;
     if (match.field.key === "commands") {
-      if (match.rank === 0 || holdsCommands(section)) commands.push([section, match.field]);
+      if (match.rank === 0 || holdsCommands(section, false)) commands.push([section, match.field]);
       continue;
     }
     // The official heading always wins. After it, a list of features comes before a note.
@@ -387,10 +412,11 @@ function hasIntro(lines: Line[]): boolean {
   return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:[<>]|!\[|\[!\[)/.test(line.text) && !RULE.test(line.text));
 }
 
-/** "## Name" with several names below it is a list of ideas, and the "Commands" of a chat bot are its features. */
+/** "## Name" with several names below it is a list of ideas. */
 function fitsField(section: Section): boolean {
-  const key = findField(section.title)?.field.key;
-  if (key === "commands") return holdsCommands(section);
+  const match = findField(section.title);
+  const key = match?.field.key;
+  if (key === "commands") return holdsCommands(section, match!.rank === 0);
   return (key !== "projectName" && key !== "projectType") || section.lines.filter((line) => line.text.trim()).length === 1;
 }
 
@@ -556,8 +582,9 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   const understood: ParsedIdea["understood"] = [];
   const answers = new Map<string, AnswerPart[]>();
   const rest: string[] = [];
+  const asWritten = (heading: string, text: string) => `## ${heading}\n\n${text}`.trim();
   const keep = (section: Section, text: string) => {
-    if (section.title || text) rest.push(`## ${section.title}\n\n${text}`.trim());
+    if (section.title || text) rest.push(asWritten(section.title, text));
   };
 
   const generic = /^(?:my |the |an? )?(?:project |app |product )?(?:idea|context|brief|notes?|plan|overview|summary|description)s?$/i;
@@ -594,7 +621,14 @@ export function parseIdeaDetails(markdown: string): ParsedIdea {
   }
 
   context.idea = rest.join("\n\n").trim() || (title ?? "");
-  return { context, notUsed, understood, answers: new Map([...answers].map(([id, parts]) => [id, joinAnswer(parts)])) };
+  const eachAnswer = (write: (parts: AnswerPart[]) => string) => new Map([...answers].map(([id, parts]) => [id, write(parts)]));
+  return {
+    context,
+    notUsed,
+    understood,
+    answers: eachAnswer(joinAnswer),
+    answerSections: eachAnswer((parts) => parts.map(({ heading, text }) => asWritten(heading, text)).join("\n\n"))
+  };
 }
 
 /** Values in `override` win; empty ones leave the base as it is. */

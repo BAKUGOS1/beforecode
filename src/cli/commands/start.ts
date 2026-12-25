@@ -53,7 +53,7 @@ export const start: Command = {
     try {
       // The questions take minutes, and files can change in that time, so they are read again.
       if (answers) project = await openProject(input);
-      result = await project.start(answers ?? given!.context, { ...write, answers: given?.answers });
+      result = await project.start(answers ?? given!.context, { ...write, answers: given?.answers, answerSections: given?.answerSections });
     } catch (error) {
       if (answers) io.stdout.write(`\nYour answers could not be saved. Copy them into a file such as idea.md, and add --from idea.md to the command next time:\n\n${renderFields(answers)}\n\n`);
       throw error;
@@ -97,7 +97,7 @@ function readingReport(reading: (Reading & { missing: string[] }) | null, keepsI
   ];
 }
 
-async function readContext({ values, io }: CommandInput, registry: Registry): Promise<{ context: ProjectContext; idea: Reading | null; answers?: Answers } | null> {
+async function readContext({ values, io }: CommandInput, registry: Registry): Promise<{ context: ProjectContext; idea: Reading | null; answers?: Answers; answerSections?: Answers } | null> {
   const fromFlags: Partial<ProjectContext> = {
     projectName: text(values, "name") ?? "",
     projectType: text(values, "type") ?? "",
@@ -125,7 +125,7 @@ async function readContext({ values, io }: CommandInput, registry: Registry): Pr
       idea.notUsed.push(...idea.understood.filter(isType).map(({ heading }) => ({ section: heading, text: projectType })));
       idea.understood = idea.understood.filter((item) => !isType(item));
     }
-    return { context, idea, answers: parsed.answers };
+    return { context, idea, answers: parsed.answers, answerSections: parsed.answerSections };
   }
   return CONTEXT_FLAGS.some((key) => values[key] !== undefined) ? { context: mergeContext(emptyContext(), fromFlags), idea: null } : null;
 }
