@@ -2,9 +2,10 @@ import type { Registry, TemplateSpec } from "./pack.js";
 import { CONTEXT_FILE, contextGaps, type ProjectContext } from "./context.js";
 import { headingKey, isDividerRow, parseHeading, parseOutline, splitRow, stripComments, type Line, type Section } from "./markdown.js";
 import { hasPlaceholder, plainLine, withoutPlaceholders } from "./placeholder.js";
-import { findDrift, findGaps, findProblems, plannedRequirements, type Gap, type Problem } from "./problems.js";
+import { FIELDS } from "./headings.js";
+import { findDrift, findGaps, findProblems, type Gap, type Problem } from "./problems.js";
 import { parseQuestions, type Question } from "./questions.js";
-import type { Requirement } from "./requirements.js";
+import { decideScope, type Scope } from "./scope.js";
 import { closest, squash, words } from "./text.js";
 import { traceProject, type Trace } from "./trace.js";
 
@@ -23,6 +24,8 @@ export interface SectionAudit {
   status: SectionStatus;
   /** True when the text is meant to come from the project context through sync. */
   fromContext: boolean;
+  /** The heading in the context file that fills this section, such as "Out of Scope for v1" for "Non-goals". */
+  contextHeading?: string;
   /** True when the document cannot do without this section. */
   required: boolean;
   /** For a missing section: a heading in the file that may be meant for it. */
@@ -58,8 +61,8 @@ export interface ProjectAudit {
   /** What is worth a look, but does not block the start. */
   gaps: Gap[];
   trace: Trace;
-  /** The requirements without the ones whose feature was taken out of the context. */
-  planned: Requirement[];
+  /** Which requirements and features belong to v1. */
+  scope: Scope;
 }
 
 const POINTS: Record<SectionStatus, number> = { done: 1, partial: 0.5, empty: 0, missing: 0 };
@@ -102,8 +105,9 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
   const audits = new Map<Section, SectionAudit>();
   const audit = (section: Section): SectionAudit => {
     const status = isOld && samplesOnly.has(section) ? "empty" : auditSection(section, known);
-    const fromContext = status === "empty" && section.lines.some((line) => /<!--\s*beforecode:/.test(line.text));
-    const result = { title: section.title, status, fromContext, required: false };
+    const block = status === "empty" ? section.lines.map((line) => /<!--\s*beforecode:([a-z-]+)/.exec(line.text)?.[1]).find(Boolean) : undefined;
+    const heading = block && contextHeading(block);
+    const result: SectionAudit = { title: section.title, status, fromContext: block !== undefined, required: false, ...(heading ? { contextHeading: heading } : {}) };
     audits.set(section, result);
     return result;
   };
@@ -122,6 +126,12 @@ export function auditDocument(content: string, template: TemplateSpec, boilerpla
     const similar = closest(title, free) ?? free.find((other) => ` ${headingKey(other)} `.includes(` ${headingKey(title)} `));
     return { title, status: "missing", fromContext: false, required: true, ...(similar === undefined ? {} : { similar }) };
   })];
+}
+
+/** The block "out-of-scope" is filled from "Out of Scope for v1", and "features-table" from "MVP Features". */
+function contextHeading(block: string): string | undefined {
+  const key = block.replace(/-table$/, "").replace(/-./g, (part) => part[1]!.toUpperCase());
+  return FIELDS.find((field) => field.key === key)?.title;
 }
 
 /** The sections that count as a required one: by the exact name, then by a close one, then as a "###" heading. */
@@ -271,10 +281,14 @@ export interface AuditInput {
   context: ProjectContext | null;
   /** Problems with the context that only the caller can see, such as an unknown project type. */
   extraGaps?: string[];
+  /** Files one folder deeper, such as specs/login.md. They can define ids. */
+  below?: Map<string, string>;
+  /** Turns the name of a document into the path that people see. */
+  path?: (name: string) => string;
 }
 
 /** The only place where readiness is decided. check, score, doctor and handoff all use it. */
-export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [] }: AuditInput): ProjectAudit {
+export function auditProject({ registry, type, files, questionsFile, context, extraGaps = [], below, path = (name) => name }: AuditInput): ProjectAudit {
   const spec = registry.type(type);
   const raw = new Map<DocumentAudit, number>();
   for (const template of registry.templates.values()) {
@@ -311,8 +325,10 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
   const undecided = context ? [...extraGaps, ...contextGaps(context)] : [];
   const claimed = documents.flatMap(({ template, file }) => (file ? [{ template, file }] : []));
   const drift = findDrift(claimed.map((doc) => doc.file), files, context);
-  const trace = traceProject(claimed, files);
-  const problems = findProblems(documents, trace, drift);
+  const trace = traceProject(claimed, files, below);
+  const scope = decideScope(trace, drift, context);
+  const findings = { documents, trace, drift, scope, context, contextFile: files.get(CONTEXT_FILE) ?? "", path };
+  const problems = findProblems(findings);
   return {
     type: spec.name,
     label: spec.label,
@@ -325,8 +341,8 @@ export function auditProject({ registry, type, files, questionsFile, context, ex
     openQuestions,
     contextGaps: undecided,
     problems,
-    gaps: findGaps(documents, trace, drift, context, files.get(CONTEXT_FILE) ?? ""),
+    gaps: findGaps(findings),
     trace,
-    planned: plannedRequirements(trace, drift)
+    scope
   };
 }

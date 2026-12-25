@@ -73,6 +73,8 @@ export class Project {
   readonly docsPath: string;
   /** Documentation files by name. They stay current after every write. */
   readonly files = new Map<string, string>();
+  /** Markdown files in the folders right below, such as adr/0001-postgres.md. BeforeCode never writes them. */
+  private readonly below: Map<string, string>;
   /** Names on disk that differ only in capital letters from the name BeforeCode uses. */
   private readonly realNames = new Map<string, string>();
   /** The text of each file when it was last read or written, by path. A write checks it again. */
@@ -84,13 +86,14 @@ export class Project {
   private readonly requestedName: string | undefined;
   private readonly requestedPacks: string[];
 
-  private constructor(options: ProjectOptions, config: Config, raw: string | null, registry: Registry, savedDocs: string, files: Map<string, string>) {
+  private constructor(options: ProjectOptions, config: Config, raw: string | null, registry: Registry, savedDocs: string, files: Map<string, string>, below: Map<string, string>) {
     this.cwd = options.cwd;
     this.config = config;
     this.rawConfig = raw;
     this.registry = registry;
     this.docsPath = config.docsPath;
     this.savedDocs = savedDocs;
+    this.below = below;
     for (const [name, content] of files) {
       const reserved = RESERVED.find((item) => item === name.toLowerCase());
       if (reserved && reserved !== name && !files.has(reserved)) this.realNames.set(reserved, name);
@@ -108,8 +111,9 @@ export class Project {
     const registry = await loadRegistry(options.cwd, packs);
     let docsPath = options.docs === undefined ? config.docsPath : chosenFolder(options.cwd, options.docs, "--docs");
     if (raw !== null && (await isSameFolder(join(options.cwd, docsPath), join(options.cwd, config.docsPath)))) docsPath = config.docsPath;
-    const files = await readMarkdownFolder(join(options.cwd, docsPath));
-    return new Project(options, { ...config, packs, docsPath }, raw, registry, config.docsPath, files);
+    const folder = join(options.cwd, docsPath);
+    const [files, below] = [await readMarkdownFolder(folder), await readFoldersBelow(folder)];
+    return new Project(options, { ...config, packs, docsPath }, raw, registry, config.docsPath, files, below);
   }
 
   get hasConfig(): boolean {
@@ -163,7 +167,7 @@ export class Project {
   }
 
   private auditFiles(type: string, files: Map<string, string>, context: ProjectContext): ProjectAudit {
-    return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null, extraGaps: this.unknownType ? ["Project Type"] : [] });
+    return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null, extraGaps: this.unknownType ? ["Project Type"] : [], below: this.below, path: (name) => this.path(name) });
   }
 
   /** Captures the context first, then writes every document the project type needs. */
@@ -321,13 +325,9 @@ export class Project {
   }
 
   /** The Markdown files that no template claims, also in the folders right below, such as docs/adr. */
-  private async otherDocuments(audit: ProjectAudit): Promise<HandoffInput["otherDocuments"]> {
-    const folder = join(this.cwd, this.docsPath);
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
-    const folders = entries.filter((entry) => entry.isDirectory() && !/^(?:\.|node_modules$)/.test(entry.name)).map((entry) => entry.name).sort();
-    const below = await Promise.all(folders.map(async (name) => [...(await readMarkdownFolder(join(folder, name)).catch(() => new Map<string, string>()))].map(([file, content]) => [`${name}/${file}`, content] as const)));
+  private otherDocuments(audit: ProjectAudit): HandoffInput["otherDocuments"] {
     const claimed = new Set([...RESERVED, ...audit.documents.map((doc) => doc.file)]);
-    return [...this.files, ...below.flat()]
+    return [...this.files, ...this.below]
       .filter(([file]) => !claimed.has(file) && !isHandoffFile(file) && !/(?:^|\/)readme\.md$/i.test(file))
       .map(([file, content]) => ({ file, title: parseOutline(content).title ?? "" }));
   }
@@ -370,7 +370,7 @@ export class Project {
       questionsFile: this.realNames.get(QUESTIONS_FILE) ?? QUESTIONS_FILE,
       handoffFile: this.realNames.get(HANDOFF_FILE) ?? HANDOFF_FILE,
       hasQuestions: this.files.has(QUESTIONS_FILE),
-      otherDocuments: await this.otherDocuments(audit)
+      otherDocuments: this.otherDocuments(audit)
     };
     const agents = await readOptional(join(this.cwd, AGENTS_FILE));
     if (agents !== null) this.onDisk.set(AGENTS_FILE, agents);
@@ -421,6 +421,14 @@ export class Project {
   configChanges(saved: Pick<Config, "projectName" | "projectType">): FileChange[] {
     return configChange({ ...this.config, ...saved }, this.rawConfig);
   }
+}
+
+/** Reads the Markdown files one folder deeper. One that cannot be read must not stop a command. */
+async function readFoldersBelow(folder: string): Promise<Map<string, string>> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  const names = entries.filter((entry) => entry.isDirectory() && !/^(?:\.|node_modules$)/.test(entry.name)).map((entry) => entry.name).sort();
+  const read = names.map(async (name) => [...(await readMarkdownFolder(join(folder, name)).catch(() => new Map<string, string>()))].map(([file, content]) => [`${name}/${file}`, content] as const));
+  return new Map((await Promise.all(read)).flat());
 }
 
 export type HandoffState = "none" | "other" | "plan";

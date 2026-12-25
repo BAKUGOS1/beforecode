@@ -1,5 +1,5 @@
 import { some } from "../../core/problems.js";
-import type { Trace } from "../../core/trace.js";
+import { isReadableId, type Trace } from "../../core/trace.js";
 import type { Command } from "../command.js";
 import { OPTIONS, openProject } from "../shared.js";
 
@@ -19,7 +19,10 @@ export const trace: Command = {
     if (!project.files.size) return { text: [`No plan found in ${project.docsPath}. Run beforecode start to make one.`], data };
     const lines = trace.requirements.length ? requirementTable(trace) : ["No requirements to trace. They come from the Functional Requirements table in the Product Requirements document."];
     if (trace.unknownRefs.length) lines.push("", "Ids that do not exist:", ...trace.unknownRefs.map(({ id, from, file, line }) => `  - ${id}, named by ${from} in ${project.path(file)}, line ${line}`));
+    if (trace.undecided.length) lines.push("", "Not decided yet:", ...trace.undecided.map(({ id, text }) => `  - ${`${id} ${text || "TBD"}`.trim()}`));
+    const unreadable = trace.requirements.filter((item) => !isReadableId(item.id)).map((item) => item.id || item.text);
     const notes = [...untraced(trace.testsTraceable, "tests"), ...untraced(trace.tasksTraceable, "tasks")];
+    if (unreadable.length) notes.push(`? next to ${some(unreadable)} means that the row has no id that can be found in other tables. Use ids such as FR-001 or F1.`);
     if (trace.requirements.length && notes.length) lines.push("", ...notes);
     return { text: lines, data };
   }
@@ -29,7 +32,7 @@ function requirementTable({ requirements, testsTraceable, tasksTraceable }: Trac
   const ids = (names: string[], isTraceable: boolean) => some(names) || (isTraceable ? "none" : "?");
   return table([
     ["Requirement", "Priority", "Tests", "Tasks"],
-    ...requirements.map(({ id, text, priority, tests, tasks }) => [shorten(`${id} ${text}`.trim()), priority || "-", ids(tests, testsTraceable), ids(tasks, tasksTraceable)])
+    ...requirements.map(({ id, text, priority, tests, tasks }) => [shorten(`${id} ${text}`.trim()), priority || "-", ids(tests, testsTraceable && isReadableId(id)), ids(tasks, tasksTraceable && isReadableId(id))])
   ]);
 }
 

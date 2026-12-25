@@ -1,5 +1,6 @@
 import { findBlocks } from "./blocks.js";
 import { restore } from "./context.js";
+import { meansFirstVersion, postponed } from "./headings.js";
 import { headingKey, isDividerRow, scanLines, splitRow } from "./markdown.js";
 import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { editDistance, squash, words } from "./text.js";
@@ -89,9 +90,10 @@ function isRequirementHeader(header: string[] | null): boolean {
   return keys.some((key) => /\bid$/.test(key)) && keys.some((key) => /^(?:requirements?|features?)$/.test(key));
 }
 
-/** "Won't", "Later" and "Out" say that the row is deliberately not part of v1. */
+/** "Won't", "Later", "Phase 2" and "Nice to have" say that the row is deliberately not part of v1. */
 export function isSettledPriority(priority: string): boolean {
-  return /^(?:won['’]?t|later|out)(?![\p{L}\p{N}])/iu.test(plainLine(priority).trim());
+  const text = plainLine(priority).trim();
+  return /^(?:won['’]?t|later|out)(?![\p{L}\p{N}])/iu.test(text) || postponed(text) !== null;
 }
 
 /** A row without a priority counts too, because nobody said that it can wait. */
@@ -99,19 +101,36 @@ export function isMust(priority: string): boolean {
   return isUnknown(priority) || /^(?:must|p0)(?![\p{L}\p{N}])/iu.test(plainLine(priority).trim());
 }
 
-/**
- * Requirements and features that have no partner on the other side. A row may use other words than
- * its feature, so as long as there are equally many of both, they are taken as pairs.
- */
+/** False for words such as "Tier B", which do not say whether the row belongs to v1. */
+export function isKnownPriority(priority: string): boolean {
+  const text = plainLine(priority).trim();
+  return isMust(text) || isSettledPriority(text) || meansFirstVersion(text) || /^(?:p?\d|should|high(?:est)?|medium|normal|low(?:est)?|critical|essential|required|urgent|blocker|major|minor)(?![\p{L}\p{N}])/iu.test(text);
+}
+
+/** More pairs than this would take very long to compare, so then only equal texts count. */
+const MOST_PAIRS = 10_000;
+
+/** Two texts with the same key are the same feature. */
+export function textKey(text: string): string {
+  return squash(text).toLowerCase();
+}
+
+/** Requirements and decided features that have no partner with the same or nearly the same words. */
 export function unpairedFeatures<Row extends Requirement>(requirements: Row[], features: string[]): { rows: Row[]; features: string[] } {
-  const key = (text: string) => squash(text).toLowerCase();
-  const [written, wanted] = [new Set(requirements.map((item) => key(item.text))), new Set(features.map(key))];
-  let rows = requirements.filter((item) => !wanted.has(key(item.text)));
-  let left = features.filter((feature) => isDecided(feature) && !written.has(key(feature)));
-  if (rows.length === left.length) return { rows: [], features: [] };
-  // Hundreds of new wordings on both sides would take very long to compare, so there only the numbers count.
-  if (rows.length * left.length <= 10_000) [rows, left] = [rows.filter((item) => !left.some((feature) => isRewording(item.text, feature))), left.filter((feature) => !rows.some((item) => isRewording(item.text, feature)))];
-  return rows.length > left.length ? { rows: rows.filter((item) => !isSettledPriority(item.priority)), features: [] } : { rows: [], features: rows.length < left.length ? left : [] };
+  const [written, wanted] = [new Set(requirements.map((item) => textKey(item.text))), new Set(features.map(textKey))];
+  const rows = requirements.filter((item) => !wanted.has(textKey(item.text)));
+  const left = features.filter((feature) => isDecided(feature) && !written.has(textKey(feature)));
+  if (rows.length * left.length > MOST_PAIRS) return { rows, features: left };
+  return {
+    rows: rows.filter((item) => !left.some((feature) => isRewording(item.text, feature))),
+    features: left.filter((feature) => !rows.some((item) => isRewording(item.text, feature)))
+  };
+}
+
+/** Finds the item that covers a text: "Payments" covers "Payments with a card", but "Login with Google" does not cover "Login". */
+export function coveredBy(items: string[], texts: number): (text: string) => string | undefined {
+  if (items.length * texts > MOST_PAIRS) return () => undefined;
+  return (text) => items.find((item) => addsDetail(item, text) || hasSameWords(item, text));
 }
 
 /** Words that add a detail: "Login" and "Login with a phone code", but not "Login and payments". */
@@ -123,9 +142,16 @@ const DETAIL = /^(?:\s*[:(]|\s+(?:[-–—]|(?:with|without|by|via|using|for|in|
  * are wrong for "Convert Word to PDF".
  */
 export function isRewording(before: string, after: string): boolean {
-  const [short, long] = [before, after].map((text) => text.toLowerCase()).sort((a, b) => a.length - b.length) as [string, string];
-  if (long.startsWith(short) && DETAIL.test(long.slice(short.length))) return true;
-  const [a, b] = [words(short), words(long)];
+  return addsDetail(before, after) || addsDetail(after, before) || hasSameWords(before, after);
+}
+
+function addsDetail(before: string, after: string): boolean {
+  const [short, long] = [before.toLowerCase(), after.toLowerCase()];
+  return long.startsWith(short) && DETAIL.test(long.slice(short.length));
+}
+
+function hasSameWords(before: string, after: string): boolean {
+  const [a, b] = [words(before.toLowerCase()), words(after.toLowerCase())];
   if (a.length && a.join("") === b.join("")) return true;
   const [left, right] = [a, b].map((all) => all.filter((word) => !/^(?:an?|the)$/.test(word))) as [string[], string[]];
   return left.length > 0 && left.length === right.length && left.every((word, index) => isSameWord(word, right[index]!));

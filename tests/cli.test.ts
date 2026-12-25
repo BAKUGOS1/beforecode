@@ -516,7 +516,7 @@ describe("command line", { concurrency: 8 }, () => {
       }
       await box.ok("sync");
       const { nextSteps } = await box.json("doctor");
-      assert.match(nextSteps.join("\n"), /still TBD in docs\/00-project-context\.md.*Out of Scope/);
+      assert.match(nextSteps.join("\n"), /Fill in "Out of Scope for v1" in docs\/00-project-context\.md/);
     }));
 
   test("handoff and init refuse a context that is not UTF-8", () =>

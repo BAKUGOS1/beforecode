@@ -13,7 +13,8 @@ export type { DocumentAudit, ProjectAudit, SectionAudit, SectionStatus } from ".
 export { emptyContext, parseContextDetails, parseContextDocument, parseIdeaDetails, parseIdeaDocument, renderContextDocument, type NotUsed, type ParsedContext, type ParsedIdea, type ProjectContext } from "./core/context.js";
 export { detectType, type Detection } from "./core/detect.js";
 export type { Gap, Problem } from "./core/problems.js";
+export type { Scope } from "./core/scope.js";
 export { traceProject, type Trace, type TracedRequirement, type TracedTask, type TracedTest, type UnknownRef } from "./core/trace.js";
 export { Registry, lintTemplates, type Pack, type TemplateSpec, type TypeSpec } from "./core/pack.js";
 export type { Question } from "./core/questions.js";
-export { renderTemplate, syncDocument, type SyncResult } from "./core/template.js";
+export { renderTemplate, syncDocument, type Reworded, type SyncResult } from "./core/template.js";

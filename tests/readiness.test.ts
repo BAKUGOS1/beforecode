@@ -33,7 +33,7 @@ test("a feature that left the context is a problem until its row is settled", ()
     await box.ok("sync");
     const doctor = await box.json("doctor");
     assert.deepEqual([doctor.score, doctor.ready, kinds(doctor.problems)], [100, false, ["removed-feature"]]);
-    assert.match(doctor.nextSteps[0], /FR-003 "Cancel a booking" is still Must.*Delete FR-003 in 04-prd\.md, or set its priority to Won't/);
+    assert.match(doctor.nextSteps[0], /FR-003 "Cancel a booking" is still Must.*Delete FR-003 in docs\/04-prd\.md, or set its priority to Won't/);
     const out = await box.ok("doctor");
     assert.match(out, /Not ready yet: FR-003 "Cancel a booking" is still Must/);
     assert.doesNotMatch(out, /Please review/, "one conflict is named once");
@@ -53,7 +53,7 @@ test("a required section without text blocks ready, an optional one does not", (
     await box.write(QA, qa.replace(/## Test Cases[\s\S]*?(?=## Test Data)/, ""));
     const missing = await box.json("check");
     assert.ok(missing.score >= 90 && !missing.ready, String(missing.score));
-    assert.match(await box.ok("check"), /Not ready yet: 06-qa-test-plan\.md says nothing yet about Test Cases/);
+    assert.match(await box.ok("check"), /Not ready yet: nothing is written about Test Cases in docs\/06-qa-test-plan\.md/);
     assert.equal((await box.run("check", "--min-score", "90")).code, 0, "--min-score is only about the score");
     await box.write(QA, qa.replace(/(## Test Data.*\n)[\s\S]*?(?=## Exit)/, "$1\nTBD\n\n"));
     assert.equal((await box.json("check")).ready, true);
@@ -131,7 +131,7 @@ test("rows and features without a partner are named", () =>
     await box.edit(QA, "FR-003 |", "FR-003, FR-004 |");
     await box.edit(PLAN, "FR-003 |", "FR-003, FR-004 |");
     const gaps = async () => (await box.json("check")).gaps.map((gap: { message: string }) => gap.message);
-    assert.deepEqual((await gaps()).filter((text: string) => /MVP|row/.test(text)), [], "a row in other words is still the row of its feature");
+    assert.deepEqual((await gaps()).filter((text: string) => /MVP|row/.test(text)), ["not an MVP feature in the project context: FR-003", "no row in docs/04-prd.md for Cancel a booking"], "nobody can tell from other words that it is the same feature");
     await box.edit(PRD, /(\| FR-003.*\n)/, `| FR-003 | Cancel a booking | Must | Works |\n${add}`);
     assert.deepEqual(await gaps(), ["not an MVP feature in the project context: FR-004"]);
     await box.edit(PRD, add, add.replace("Must", "Later"));
@@ -140,16 +140,16 @@ test("rows and features without a partner are named", () =>
     await box.edit(PRD, /\| FR-003.*\n/, "");
     await box.edit(QA, "FR-003, FR-004", "FR-002");
     await box.edit(PLAN, "FR-003, FR-004", "FR-002");
-    assert.deepEqual(await gaps(), ["no row in 04-prd.md for Cancel a booking"]);
+    assert.deepEqual(await gaps(), ["no row in docs/04-prd.md for Cancel a booking"]);
     await box.ok("sync");
-    assert.match(await box.read("AGENTS.md"), /FR-002 \(Must\): Book a slot.*\n- Cancel a booking\n/);
+    assert.match(await box.read("AGENTS.md"), /FR-002 \(Must\): Book a slot.*\n\nAlso MVP features, but no row in `docs\/04-prd\.md` uses these words:\n\n- Cancel a booking\n/);
   }));
 
 test("text in the context that no field reads is named by sync and doctor", () =>
   finished(async (box) => {
     await box.edit(CONTEXT, "## Tech Preferences", "## Meeting notes\n\nAsha wants dark mode.\n\n## Tech Preferences");
     assert.match(await box.ok("sync"), /Not used from docs\/00-project-context\.md: "Meeting notes"\. Move/);
-    assert.match(await box.ok("doctor"), /Not used from 00-project-context\.md: "Meeting notes"\. Move/);
+    assert.match(await box.ok("doctor"), /Not used from docs\/00-project-context\.md: "Meeting notes"\. Move/);
   }));
 
 const sections = (template: string, body: string) => auditDocument(body, registry.template(template), registry.boilerplate);

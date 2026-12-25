@@ -23,7 +23,7 @@ export const check: Command = {
     const strict = flag(input.values, "strict") ? strictReasons(audit, preview) : null;
     const rows = audit.documents.filter((doc) => doc.required).map((doc) => {
       const mark = !doc.file ? "✗" : doc.score === 100 ? "✓" : "!";
-      return `${mark} ${doc.file ?? `${doc.template} (missing)`}${doc.file ? `  ${doc.score}%` : ""}`;
+      return `${mark} ${doc.file ? project.path(doc.file) : `${doc.template} (missing)`}${doc.file ? `  ${doc.score}%` : ""}`;
     });
     const text = [`Documents for ${audit.label}`, "", ...rows, "", `Readiness: ${audit.score}%`, verdict(project, audit), ...driftLines(preview)];
     if (strict) {

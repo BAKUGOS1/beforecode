@@ -131,7 +131,7 @@ function countSections(audit: ProjectAudit, ...statuses: SectionStatus[]): numbe
     .filter((section) => statuses.includes(section.status)).length;
 }
 
-export function auditData(project: Project, { trace, planned, ...audit }: ProjectAudit): Record<string, unknown> {
+export function auditData(project: Project, { trace, scope, ...audit }: ProjectAudit): Record<string, unknown> {
   // The links have their own command.
   return { planFound: project.files.size > 0, ...audit };
 }

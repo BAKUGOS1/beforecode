@@ -26,14 +26,14 @@ export const doctor: Command = {
     // The sections and the files are listed on their own already.
     const problems = audit.problems.filter((problem) => problem.kind !== "empty-section");
     const gaps = audit.gaps.filter((gap) => gap.kind !== "outdated");
-    const isConflict = (file: string) => problems.some((problem) => problem.kind === "removed-feature" && project.path(problem.file) === file);
+    const isConflict = (file: string) => problems.some((problem) => problem.kind === "removed-feature" && problem.file === file);
     const review = notes.filter((note) => !isConflict(note.file));
 
     const text = [`${audit.label}: ${audit.score}% ready`, verdict(project, audit)];
     if (project.files.size && project.savedType === null && !input.values.type) text.push(`No project type is set, so this is measured as "${audit.type}". Use --type to choose another one.`);
-    const weak = audit.documents.filter((doc) => doc.file && doc.score < 100);
-    for (const doc of weak) {
-      text.push("", `${doc.file}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
+    for (const doc of audit.documents) {
+      if (!doc.file || doc.score === 100) continue;
+      text.push("", `${project.path(doc.file)}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
       for (const section of doc.sections) {
         const note = section.fromContext && project.hasContext ? " (comes from the project context)" : section.similar ? ` (did you mean "${section.similar}"?)` : "";
         if (section.status !== "done") text.push(`  - ${section.title}: ${LABELS[section.status]}${note}`);
@@ -68,12 +68,12 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, mov
   if (moved.length) steps.push(`Run beforecode sync to move your answers into ${context}: ${moved.join(", ")}.`);
   const gaps = audit.contextGaps.filter((gap) => gap !== "Project Type" && !moved.includes(gap));
   const open = audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections.filter((section) => section.status !== "done"));
-  const fromContext = [...new Set(open.filter((section) => section.fromContext && project.hasContext).map((section) => section.title))];
+  const fromContext = [...new Set(open.flatMap((section) => (project.hasContext && section.contextHeading) || []))];
   if (gaps.length) steps.push(`Fill in ${gaps.join(", ")} in ${context}, then run beforecode sync.`);
   else if (outdated && !moved.length) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
 
   if (!gaps.length && !outdated && fromContext.length) {
-    steps.push(`Replace what is still TBD in ${context}, or write N/A there, then run beforecode sync. It fills: ${fromContext.join(", ")}.`);
+    steps.push(`Fill in ${fromContext.map((heading) => `"${heading}"`).join(", ")} in ${context}, or write N/A there. Then run beforecode sync.`);
   }
 
   const problems = audit.problems.filter((problem) => problem.kind !== "empty-section");
@@ -87,7 +87,7 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, mov
   if (audit.openQuestions) {
     steps.push(`Answer ${plural(audit.openQuestions, "open question")} in ${project.path(QUESTIONS_FILE)}. Write "Answer: ..." below a question, or tick its box and write which document has the answer.`);
   }
-  if (open.some((section) => !(section.fromContext && project.hasContext))) {
+  if (open.some((section) => !(section.contextHeading && project.hasContext))) {
     steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
   }
 

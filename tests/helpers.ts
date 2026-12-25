@@ -89,7 +89,11 @@ export class Sandbox {
     const documents = await Promise.all((await this.list("docs")).filter((name) => name.endsWith(".md")).map(async (name) => [name, await this.read(`docs/${name}`)] as const));
     const ids = [...new Set(documents.flatMap(([, text]) => text.match(/^\| FR-\d+/gm) ?? []))].map((row) => row.slice(2)).join(", ") || "TBD";
     for (const [name, text] of documents) {
-      const linked = text.replace("| TC-001 | TBD |", `| TC-001 | ${ids} |`).replace("| BP-001 | TBD | TBD |", `| BP-001 | TBD | ${ids} |`);
+      const linked = text
+        .replace("| TC-001 | TBD |", `| TC-001 | ${ids} |`)
+        .replace("| BP-001 | TBD | TBD |", `| BP-001 | TBD | ${ids} |`)
+        // The same words as a feature would contradict it.
+        .replace(/(## Out of Scope for v1\n\n- )TBD/, "$1nothing so far");
       await this.write(`docs/${name}`, linked.replaceAll("TBD", "decided and written down"));
     }
     await this.ok("sync");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { traceProject } from "../src/core/trace.js";
+import { findCircle, traceProject } from "../src/core/trace.js";
 import { Sandbox } from "./helpers.js";
 
 const PRD = `# PRD
@@ -61,6 +61,47 @@ test("requirements that are written as headings or bullets, or in another docume
   assert.equal(trace({ ...plan, "ai-handoff": "- FR-010\n- FR-011\n- FR-012" }).unknownRefs.length, 3, "a file that BeforeCode writes proves nothing");
 });
 
+test("an id counts as defined wherever a person may define it", () => {
+  const unknown = (contents: Record<string, string>, below: Record<string, string> = {}) => {
+    const files = new Map(Object.entries({ "prd.md": PRD, "build-plan.md": tasks("| BP-001 | Log in | FR-010 | TBD | TODO |"), ...contents }));
+    return traceProject([{ template: "prd", file: "prd.md" }, { template: "build-plan", file: "build-plan.md" }], files, new Map(Object.entries(below))).unknownRefs.map((item) => item.id);
+  };
+  assert.deepEqual(unknown({}), ["FR-010"]);
+  for (const text of ["### 1. FR-010: Staff log in", "## 3.1 FR-010", "### Login (FR-010)", "- The barber signs in (FR-010)", "1. FR-010 Login", "| US-1 | FR-010 |", "_FR-010_ Login"]) assert.deepEqual(unknown({ "prd.md": `${PRD}\n${text}\n` }), [], text);
+  assert.deepEqual(unknown({}, { "specs/auth.md": "- FR-010: The barber signs in" }), []);
+  assert.deepEqual(unknown({}, { "specs/FR-010-login.md": "# Login" }), []);
+  for (const text of ["<!-- FR-010 -->", "```\nFR-010\n```"]) assert.deepEqual(unknown({ "notes.md": text }), ["FR-010"], text);
+  assert.deepEqual(unknown({}, { "old/ai-handoff.md": "- FR-010" }), ["FR-010"]);
+});
+
+test("ids in other forms are linked too, and an id that cannot be read gets no gap", () => {
+  const prd = (...ids: string[]) => PRD.replace(/\| FR[\s\S]*/, ids.map((id, index) => `| ${id} | Text ${index} | Must | Works |`).join("\n"));
+  const link = (ids: string[], cell: string, text = "Work") => links(trace({ prd: prd(...ids), "build-plan": tasks(`| BP-001 | ${text} | ${cell} | TBD | TODO |`) }));
+  assert.deepEqual(link(["F1", "F2", "F3", "F12"], "F1, f3 and F12"), ["F1: BP-001", "F2: ", "F3: BP-001", "F12: BP-001"]);
+  for (const range of ["F1 to F3", "F1-F3", "F1 – F3"]) assert.deepEqual(link(["F1", "F2", "F3"], range), ["F1: BP-001", "F2: BP-001", "F3: BP-001"], range);
+  assert.deepEqual(link(["FR-1.1", "FR-1.2", "M1-FR-001"], "FR-1.2, M1-FR-1"), ["FR-1.1: ", "FR-1.2: BP-001", "M1-FR-001: BP-001"]);
+  assert.deepEqual(link(["S3", "FR-002"], "FR-002", "Upload to S3"), ["S3: ", "FR-002: BP-001"], "a word in the text is not a link");
+  assert.deepEqual(trace({ "build-plan": tasks("| BP-001 | Pressure is BP120, see TC39 | FR-1 | TBD | TODO |") }).unknownRefs, []);
+});
+
+test("only the build plan and the test plan hold tasks and tests", () => {
+  const result = trace({
+    "build-plan": tasks("| BP-001 | Calendar | FR-001 | TBD | TODO |"),
+    "deployment-plan": "| ID | Task | Owner |\n|---|---|---|\n| D-1 | Take a backup | Ravi |\n"
+  });
+  assert.deepEqual([result.tasksTraceable, result.tasks.map((task) => task.id)], [true, ["BP-001"]]);
+});
+
+test("two plans that both start at BP-001 are no circle", () => {
+  const circle = (first: string[], second: string[] = []) => findCircle(trace({ "build-plan": tasks(...first), "implementation-plan": tasks(...second) }).tasks)?.map((task) => task.id) ?? null;
+  const row = (id: string, needs = "None") => `| ${id} | Work | FR-001 | ${needs} | TODO |`;
+  assert.equal(circle([row("BP-001"), row("BP-002", "BP-001")], [row("BP-001", "BP-002"), row("BP-002")]), null);
+  assert.equal(circle([row("BP-001", "BP-002"), row("BP-002")], [row("BP-003", "BP-001")]), null);
+  assert.equal(circle([row("BP-001", "BP-002"), row("BP-001"), row("BP-002", "BP-001")]), null, "nobody knows which BP-001 is meant");
+  assert.deepEqual(circle([row("BP-001", "BP-003")], [row("BP-003", "BP-1")]), ["BP-001", "BP-003", "BP-001"], "a real circle can cross files");
+  assert.deepEqual(circle([row("BP-001", "BP-001")]), ["BP-001", "BP-001"]);
+});
+
 test("a hole in a range is fine, but its two ends must exist", () => {
   const prd = PRD.replace(/\| FR-002.*\n/, "");
   const plan = (range: string) => trace({ prd, "build-plan": tasks(`| BP-001 | All | ${range} | TBD | TODO |`) });
@@ -107,6 +148,20 @@ test("beforecode trace shows which tests and tasks name a requirement", () =>
 
     await box.edit("docs/05-build-plan.md", "| ID | Task | Requirement |", "| ID | Task | Area |");
     assert.match(await box.ok("trace"), /FR-001 Book a slot +Must +TC-001 +\?\n[\s\S]*tasks cannot be traced: every table of tasks needs the columns ID, Task and Requirement/);
+  }));
+
+test("an id for two rows is one gap, and an unreadable id is explained", () =>
+  Sandbox.use(async (box) => {
+    await box.ok("start", "--type", "small", "--idea", "Court booking", "--features", "Book a slot, Cancel a booking");
+    await box.ok("add", "implementation-plan");
+    await box.finish();
+    const gaps = (await box.json("check")).gaps.filter((gap: { kind: string }) => gap.kind === "duplicate-id");
+    assert.deepEqual(gaps.map((gap: { message: string; file: string }) => [gap.message, gap.file]), [["more than one row has the id BP-001", "docs/implementation-plan.md"]]);
+    await box.edit("docs/implementation-plan.md", "| BP-001 |", "| BP-002 |");
+    assert.match(await box.ok("check", "--strict"), /Passed/);
+    await box.edit("docs/04-prd.md", "| FR-001 |", "| 1 |");
+    assert.match(await box.ok("trace"), /1 Book a slot +Must +\? +\?\n[\s\S]*\? next to 1 means that the row has no id that can be found/);
+    assert.deepEqual((await box.json("check")).gaps, []);
   }));
 
 test("trace says what to do when there is nothing to show", () =>

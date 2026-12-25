@@ -3,8 +3,7 @@ import { formatList, formatText, type ProjectContext } from "./context.js";
 import { isDecided, isUnknown, plainLine } from "./placeholder.js";
 import { neutralize } from "./blocks.js";
 import { demoteHeadings, parseHeading, scanLines } from "./markdown.js";
-
-import { isSettledPriority, unpairedFeatures, type Requirement } from "./requirements.js";
+import { isSettledPriority, textKey, type Requirement } from "./requirements.js";
 import { squash } from "./text.js";
 
 export interface HandoffInput {
@@ -27,7 +26,7 @@ const MOST_DOCUMENTS = 20;
 function facts(input: HandoffInput): string[] {
   const { context, audit } = input;
   const inside = (text: string) => demoteHeadings(formatText(text), 4);
-  const { build, skip } = scope(input);
+  const { build, skip } = scopeLists(input);
   const commands = context.commands.filter(isDecided);
   const parts = [
     ...(audit.ready ? [] : [`**Plan status:** ${audit.score}% complete, not ready. Unfinished parts: \`${input.docsPath}/${input.handoffFile}\``]),
@@ -57,16 +56,27 @@ function shorten(text: string, { hasContext, docsPath, contextFile }: HandoffInp
 }
 
 /** The requirements table knows more than the list of features: ids, priorities and how to check each one. */
-function scope({ context, audit }: HandoffInput): { build: string; skip: string } {
-  const { requirements } = audit.trace;
-  if (!requirements.length) return { build: formatList(context.features), skip: formatList(context.outOfScope) };
-  const later = audit.planned.filter((item) => isSettledPriority(item.priority));
-  // A feature that has no row, or is not decided yet, must not get lost.
-  const others = [...unpairedFeatures(audit.planned, context.features).features, ...context.features.filter((feature) => !isDecided(feature))];
-  const build = [...audit.planned.filter((item) => !isSettledPriority(item.priority)).map(requirementLine), ...others.map((feature) => neutralize(squash(feature)))];
-  const listed = new Set(context.outOfScope.map((item) => squash(item).toLowerCase()));
-  const skip = [...context.outOfScope.map((item) => neutralize(squash(item))), ...later.filter((item) => !listed.has(squash(item.text).toLowerCase())).map(label)];
-  return { build: bullets(build), skip: bullets(skip) };
+function scopeLists({ context, audit, docsPath }: HandoffInput): { build: string; skip: string } {
+  const { scope, trace } = audit;
+  const file = (trace.requirements[0] ?? trace.undecided[0])?.file;
+  if (!file) return { build: formatList(context.features), skip: formatList(context.outOfScope) };
+  // Nothing may get lost: a feature without a row, or a row or feature that is not decided yet.
+  const undecided = trace.undecided.filter((item) => !isSettledPriority(item.priority));
+  const rows = new Set(undecided.map((item) => textKey(item.text)));
+  const build = [
+    ...scope.build.map(requirementLine),
+    ...undecided.map((item) => label({ ...item, priority: "" })),
+    ...context.features.filter((feature) => !isDecided(feature) && !rows.has(textKey(feature))).map((feature) => neutralize(squash(feature)))
+  ];
+  // The rows may say the same in other words. Only a person can tell, so both are listed.
+  const missing = scope.missing.map((feature) => neutralize(squash(feature)));
+  const lists = [
+    ...(build.length || !missing.length ? [bullets(build)] : []),
+    ...(missing.length ? [`Also MVP features, but no row in \`${docsPath}/${file}\` uses these words:`, bullets(missing)] : [])
+  ];
+  const listed = new Set(context.outOfScope.map(textKey));
+  const skip = [...context.outOfScope.map((item) => neutralize(squash(item))), ...scope.later.filter((item) => !listed.has(textKey(item.text))).map(label)];
+  return { build: lists.join("\n\n"), skip: bullets(skip) };
 }
 
 function bullets(items: string[]): string {
@@ -85,9 +95,12 @@ function requirementLine(item: Requirement): string {
 }
 
 function openQuestions({ audit }: HandoffInput): string {
-  const open = audit.questions.filter((question) => !question.answered);
+  const open = [
+    ...audit.scope.unclear.map((item) => `Does "${label(item)}" belong to v1? The requirements and the project context do not agree.`),
+    ...audit.questions.filter((question) => !question.answered).map((question) => neutralize(question.text))
+  ];
   return open.length
-    ? `Nobody has decided these yet. Ask before you build anything that depends on them.\n\n${open.map((question) => `- ${neutralize(question.text)}`).join("\n")}`
+    ? `Nobody has decided these yet. Ask before you build anything that depends on them.\n\n${bullets(open)}`
     : "None recorded.";
 }
 
