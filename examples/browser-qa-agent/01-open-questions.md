@@ -1,5 +1,7 @@
 # Open Questions
 
+If test scope, account handling, or destructive action permission is unclear, stop and ask or mark as open question here.
+
 ## Product
 
 - Should v1 run as a CLI only or include a web dashboard?

@@ -1,42 +1,17 @@
-# BeforeCode Reference Examples
+# BeforeCode Examples
 
-These folders are **reference-grade documentation packs**, not tiny samples. Each pack demonstrates how BeforeCode should turn a real product idea into a structured build handoff.
+These folders are **hand-written reference documents** for invented products. They show how much detail a plan can have. They are not output of the CLI: they were written before BeforeCode had its present file names and checks, so `beforecode check` does not call them ready.
 
-## Example Gallery
-
-| Example | Best for | What it demonstrates |
+| Example | Product | Look here for |
 |---|---|---|
-| [SaaS CRM Pro](saas-crm-pro/README.md) | B2B SaaS, dashboards, multi-tenant CRM | PRD, TRD, ERD, API, permissions, QA, AI handoff |
-| [AI Video Editor](ai-video-editor/README.md) | AI media products, editors, render pipelines | agent workflow, Temporal-style jobs, rendering, storage, QA |
-| [Browser QA Agent](browser-qa-agent/README.md) | QA automation, Playwright agents, browser testing | safe agent boundaries, report schema, evidence capture, evaluation |
+| [SaaS CRM Pro](saas-crm-pro/README.md) | CRM for several companies | Requirements with acceptance criteria, database, API, permissions, QA |
+| [AI Video Editor](ai-video-editor/README.md) | Browser video editor with AI suggestions | Architecture, AI workflows, rendering, failure states |
+| [Browser QA Agent](browser-qa-agent/README.md) | AI agent that tests web apps | Safety rules, report format, evaluation |
 
-## How to read these examples
+## How to read them
 
-Start with the context file, then follow the document chain:
+Start with `00-project-context.md` and `01-open-questions.md`. Everything else follows from these two. The README of each folder explains the other files.
 
-```text
-00 Project Context
-→ 01 Open Questions
-→ PRD / TRD / ERD / API / UX / QA
-→ AI Handoff
-→ Implementation Plan
-```
+To plan your own project, do not copy a folder. Run `npx beforecode start` in your project and use these documents to see what a good answer looks like.
 
-## Quality Standard
-
-A good BeforeCode example should include:
-
-- Real project context, not generic filler.
-- Clear target users, roles, and business rules.
-- Explicit MVP and out-of-scope sections.
-- Requirements that can be tested.
-- Architecture decisions and tradeoffs.
-- Database or data model design.
-- API contracts or action boundaries.
-- UX flow and screen inventory.
-- QA test plan with release gates.
-- AI handoff rules with stop conditions.
-
-## Documentation rule
-
-If a fact is not confirmed, do not invent it. Mark it as `TBD` or add it to open questions.
+New examples must meet the [example quality standard](example-quality-standard.md).

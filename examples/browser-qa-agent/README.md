@@ -1,6 +1,8 @@
 # Browser QA Agent Reference Pack
 
-Browser QA Agent is a detailed BeforeCode reference pack for an AI-assisted browser testing tool. It uses Playwright-style browser automation to test user workflows, capture evidence, and produce QA reports.
+Hand-written reference documents for an invented AI agent that tests web apps in a browser and writes QA reports.
+
+They were written before BeforeCode had its present file names and checks. They show how much detail a plan can have, but they are not output of the CLI, and `beforecode check` does not call them ready.
 
 ## Product Summary
 
@@ -41,8 +43,12 @@ User defines test scope
 - How to test CRUD workflows without destructive data loss.
 - How to evaluate an AI QA agent like a product, not just a script.
 
-## Recreate With BeforeCode
+## Start From This Context
+
+Copy [00-project-context.md](00-project-context.md) into your own project as `idea.md`, then run:
 
 ```bash
-npx beforecode start --from examples/browser-qa-agent/00-project-context.md
+npx beforecode start --from idea.md
 ```
+
+This makes a new plan from the idea, the users and the scope. It does not recreate the documents in this folder.

@@ -1,12 +1,12 @@
 # SaaS CRM Pro Reference Pack
 
-SaaS CRM Pro is a detailed BeforeCode reference pack for a multi-tenant B2B CRM. It is inspired by real CRM planning patterns: PRD, TRD, ERD, API, permissions, UX, QA, implementation, and AI handoff.
+Hand-written reference documents for an invented multi-tenant B2B CRM.
+
+They were written before BeforeCode had its present file names and checks. They show how much detail a plan can have, but they are not output of the CLI, and `beforecode check` does not call them ready.
 
 ## Product Summary
 
 A lightweight CRM for small and mid-sized service businesses that need to capture leads, assign owners, schedule follow-ups, convert qualified leads into deals, and monitor pipeline health.
-
-The example focuses on **clarity before code**. It avoids generic placeholder documentation and shows the level of detail an AI coding agent should receive before implementation.
 
 ## Primary Workflow
 
@@ -57,10 +57,12 @@ Lead captured
 | Auth | Supabase Auth + JWT |
 | Security | Supabase RLS with organization-level isolation |
 
-## Recreate With BeforeCode
+## Start From This Context
+
+Copy [00-project-context.md](00-project-context.md) into your own project as `idea.md`, then run:
 
 ```bash
-npx beforecode start --from examples/saas-crm-pro/00-project-context.md
+npx beforecode start --from idea.md
 ```
 
-Then review the generated docs against this reference pack.
+This makes a new plan from the idea, the users and the scope. It does not recreate the documents in this folder.

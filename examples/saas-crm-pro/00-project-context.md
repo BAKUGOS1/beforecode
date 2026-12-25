@@ -76,7 +76,3 @@ saas
 - Lead list loads within 3 seconds for 1,000 records.
 - Search and filters respond within 2 seconds for indexed fields.
 - RLS tests prove users cannot access other organizations' data.
-
-## BeforeCode Rule
-
-Do not invent behavior that is not in this context. If a decision is missing, add it to `01-open-questions.md`.

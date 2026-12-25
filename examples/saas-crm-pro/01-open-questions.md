@@ -2,6 +2,8 @@
 
 This file exists to prevent product, technical, or AI implementation assumptions from being silently invented.
 
+Do not invent behavior that is not in `00-project-context.md`. If a decision is missing, add it to this file.
+
 ## Product Decisions
 
 - Should lead statuses be fixed globally or configurable per organization?

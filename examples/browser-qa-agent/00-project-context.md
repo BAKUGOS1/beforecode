@@ -66,7 +66,3 @@ ai-agent
 - Each bug includes steps, expected result, actual result, severity, and evidence.
 - Agent distinguishes bug, UX gap, feature gap, and test blocker.
 - Reports are useful to developers without re-running the whole session.
-
-## BeforeCode Rule
-
-If test scope, account handling, or destructive action permission is unclear, stop and ask or mark as open question.
