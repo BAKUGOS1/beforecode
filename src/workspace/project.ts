@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { auditProject, findDocument, type ProjectAudit } from "../core/audit.js";
-import { findBlocks, isEdited, renderBlock, replaceBlocks } from "../core/blocks.js";
+import { appendText, blockState, findBlocks, renderBlock, replaceBlocks } from "../core/blocks.js";
 import {
   CONTEXT_FILE,
   DEFAULT_NAME,
@@ -14,11 +14,9 @@ import {
 import { detectType, type Detection } from "../core/detect.js";
 import { renderAgents, renderHandoff } from "../core/handoff.js";
 import type { Registry } from "../core/pack.js";
-import { QUESTIONS_FILE, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
-import { missingBlocks, renderTemplate, syncDocument, withEol } from "../core/template.js";
+import { QUESTIONS_FILE, moveAnswers, renderQuestionsDocument, settleQuestions } from "../core/questions.js";
+import { missingBlocks, renderTemplate, syncDocument } from "../core/template.js";
 import { isDecided } from "../core/placeholder.js";
-import { closeFence } from "../core/markdown.js";
-import { detectEol } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
 import { CONFIG_FILE, applyChanges, assertReadable, insideProject, readMarkdownFolder, readOptional, type FileChange } from "./files.js";
 import { loadRegistry } from "./packs.js";
@@ -120,8 +118,7 @@ export class Project {
   }
 
   /** The saved context. Name and type fall back to the config. */
-  context(): ProjectContext {
-    const saved = this.files.get(CONTEXT_FILE);
+  context(saved = this.files.get(CONTEXT_FILE)): ProjectContext {
     const context = saved === undefined ? emptyContext() : parseContextDocument(saved);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
     context.projectType ||= this.requestedType ?? this.config.projectType ?? "";
@@ -192,24 +189,27 @@ export class Project {
     return plan.save(null, dryRun);
   }
 
-  /** Carries edits of the context file into the other documents. */
+  /** Carries answers into the context file, and the context into the other documents. */
   async sync({ dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & { report: SyncReport }> {
     if (!this.hasContext) {
       throw new BeforeCodeError("NO_CONTEXT", `There is no ${this.path(CONTEXT_FILE)} to sync from.`, "Run beforecode start first.");
     }
     this.assertReadable();
-    const context = this.namedContext();
+    const answers = moveAnswers(this.files.get(CONTEXT_FILE)!, this.files.get(QUESTIONS_FILE) ?? "");
+    const context = this.namedContext(answers.content);
     const type = this.registry.type(context.projectType);
     const plan = new Plan(this);
-    const report: SyncReport = { updated: [], kept: [], notes: [], settled: [], reopened: [], missing: [], unmanaged: [] };
+    const report: SyncReport = { updated: [], kept: [], notes: [], moved: answers.fields, settled: [], reopened: [], missing: [], unmanaged: [] };
+    if (answers.fields.length) plan.update(CONTEXT_FILE, answers.content);
+    for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
-        const settled = settleQuestions(content, context);
+        const settled = settleQuestions(content, context, answers.lines);
         report.settled = settled.settled;
         report.reopened = settled.reopened;
-        if (settled.settled.length || settled.reopened.length) plan.update(name, withEol(settled.content, detectEol(content)));
+        if (settled.content !== content) plan.update(name, settled.content);
         continue;
       }
       const result = syncDocument(content, context);
@@ -233,11 +233,10 @@ export class Project {
     for (const target of await this.handoffTargets(context, audit)) {
       if (target.current === null) continue;
       const block = findBlocks(target.current).find((item) => item.name === "handoff");
-      if (!block || block.body === target.body.trim()) continue;
-      if (isEdited(block)) {
-        report.kept.push({ file: target.path, blocks: ["handoff"] });
-      } else {
-        plan.updatePath(target.path, withEol(replaceBlocks(target.current, new Map([[block, renderBlock("handoff", target.body)]])), detectEol(target.current)));
+      const state = block ? blockState(block, target.body) : "current";
+      if (state === "edited") report.kept.push({ file: target.path, blocks: ["handoff"] });
+      if (state === "stale") {
+        plan.updatePath(target.path, replaceBlocks(target.current, new Map([[block!, renderBlock("handoff", target.body)]])));
         report.updated.push({ file: target.path, blocks: ["handoff"] });
       }
     }
@@ -257,13 +256,10 @@ export class Project {
       const existing = target.current === null ? undefined : findBlocks(target.current).find((item) => item.name === "handoff");
       if (target.current === null) plan.createPath(target.path, fresh);
       else if (force) plan.replacePath(target.path, fresh);
-      else if (existing && !isEdited(existing)) {
-        if (existing.body !== target.body.trim()) {
-          plan.updatePath(target.path, withEol(replaceBlocks(target.current, new Map([[existing, block]])), detectEol(target.current)));
-        }
-      } else if (!existing && merge) {
-        plan.updatePath(target.path, withEol(`${closeFence(target.current).trimEnd()}\n\n${block}\n`, detectEol(target.current)));
-      } else {
+      else if (existing && blockState(existing, target.body) !== "edited") {
+        if (blockState(existing, target.body) === "stale") plan.updatePath(target.path, replaceBlocks(target.current, new Map([[existing, block]])));
+      } else if (!existing && merge) plan.updatePath(target.path, appendText(target.current, block));
+      else {
         plan.skipped.push(target.path);
         if (existing) edited.push(target.path);
       }
@@ -285,8 +281,8 @@ export class Project {
     for (const name of [CONTEXT_FILE, QUESTIONS_FILE]) assertReadable(this.files.get(name) ?? "", this.path(name));
   }
 
-  private namedContext(): ProjectContext {
-    const context = this.context();
+  private namedContext(saved?: string): ProjectContext {
+    const context = this.context(saved);
     context.projectType ||= this.type;
     return context;
   }
@@ -340,6 +336,8 @@ export interface SyncReport {
   /** Parts a person edited, so the new context value was not written there. */
   kept: { file: string; blocks: string[] }[];
   notes: { file: string; text: string }[];
+  /** Fields of the context that received an answer from the questions file. */
+  moved: string[];
   settled: string[];
   /** Questions that are open again, because their answer was removed from the context. */
   reopened: string[];

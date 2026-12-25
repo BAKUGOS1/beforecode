@@ -273,7 +273,8 @@ describe("command line", { concurrency: 8 }, () => {
   test("a plan is not ready while the context has gaps, and doctor points to that file", () =>
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Notes app");
-      for (const name of (await box.list("docs")).slice(1)) {
+      await box.write("docs/01-open-questions.md", (await box.read("docs/01-open-questions.md")).replaceAll("[ ]", "[x]"));
+      for (const name of (await box.list("docs")).slice(2)) {
         await box.write(`docs/${name}`, (await box.read(`docs/${name}`)).replaceAll("TBD", "decided and written down"));
       }
       const doctor = await box.json("doctor");
@@ -508,10 +509,10 @@ describe("command line", { concurrency: 8 }, () => {
     Sandbox.use(async (box) => {
       await box.ok("start", "--type", "small", "--idea", "Split bills with friends", "--problem", "People forget", "--users", "friends", "--features", "login");
       await box.ok("handoff");
-      for (const name of (await box.list("docs")).slice(1, 6)) {
+      await box.write("docs/01-open-questions.md", (await box.read("docs/01-open-questions.md")).replaceAll("[ ]", "[x]"));
+      for (const name of (await box.list("docs")).slice(2, 6)) {
         const text = await box.read(`docs/${name}`);
-        const ticked = text.replaceAll("[ ]", "[x]").replace(/(?<!beforecode:out-of-scope .*\n- )TBD/g, "decided and written down");
-        await box.write(`docs/${name}`, ticked);
+        await box.write(`docs/${name}`, text.replace(/(?<!beforecode:out-of-scope .*\n- )TBD/g, "decided and written down"));
       }
       await box.ok("sync");
       const { nextSteps } = await box.json("doctor");

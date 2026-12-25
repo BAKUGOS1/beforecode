@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { renderBlock } from "../src/core/blocks.js";
+import { emptyContext, parseContextDocument, type ProjectContext } from "../src/core/context.js";
+import { moveAnswers, renderQuestionsDocument, settleQuestions } from "../src/core/questions.js";
+import { isRewording, readRequirements } from "../src/core/requirements.js";
+import { renderTemplate, syncDocument } from "../src/core/template.js";
+import { Sandbox } from "./helpers.js";
+
+const CONTEXT = "docs/00-project-context.md";
+const QUESTIONS = "docs/01-open-questions.md";
+const PRD = "docs/04-prd.md";
+const context = (values: Partial<ProjectContext>): ProjectContext => ({ ...emptyContext(), projectName: "Demo", projectType: "small", ...values });
+const table = (...features: string[]) => renderTemplate("{{block:features-table}}", context({ features }));
+const sync = (text: string, ...features: string[]) => syncDocument(text, context({ features }));
+const start = (box: Sandbox, ...more: string[]) => box.ok("start", "--type", "small", "--idea", "Court booking", ...more);
+/** Writes an answer below the question with this id. */
+const reply = async (box: Sandbox, id: string, answer: string) => {
+  const text = await box.read(QUESTIONS);
+  await box.write(QUESTIONS, text.replace(new RegExp(`(question:${id} -->\\n  - Answer:) TBD`), (_, label: string) => `${label} ${answer}`));
+};
+
+test("answers to the open questions reach the context, the documents and the handoff", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    await reply(box, "problem", "Nobody knows which slot is free");
+    await reply(box, "users", "residents, committee");
+    await reply(box, "features", "See free slots, book a slot, cancel a booking");
+    await reply(box, "metric", "50 bookings a week");
+    const doctor = await box.json("doctor");
+    assert.match(doctor.nextSteps[0], /Run beforecode sync to move your answers/);
+    assert.match(await box.ok("sync"), /Moved 3 answers into docs\/00-project-context\.md: Problem, MVP Features, Target Users/);
+
+    const saved = await box.read(CONTEXT);
+    assert.match(saved, /## Problem\n\nNobody knows which slot is free\n\n## Target Users\n\n- residents\n- committee\n/);
+    assert.match(await box.read(PRD), /FR-003 \| cancel a booking/);
+    const questions = await box.read(QUESTIONS);
+    assert.match(questions, /\[x\] What user or business problem.*\n {2}- Answer: see 00-project-context\.md/);
+    assert.match(questions, /Answer: 50 bookings a week/);
+    assert.deepEqual((await box.json("check")).contextGaps, []);
+    await box.ok("handoff");
+    const agents = await box.read("AGENTS.md");
+    assert.match(agents, /### Build in v1\n\n- See free slots\n- book a slot/);
+    assert.doesNotMatch(agents, /### (?:Problem|Users|Build in v1)\n\n(?:- )?TBD/);
+    assert.match(await box.ok("sync"), /already up to date/);
+  }));
+
+test("two different answers are reported and neither is changed", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    await reply(box, "problem", "Slots get booked twice");
+    await box.edit(CONTEXT, "## Problem\n\nTBD", "## Problem\n\nNobody knows which slot is free");
+    const before = await box.read(QUESTIONS);
+    assert.match(await box.ok("sync"), /Please review:\n- docs\/01-open-questions\.md: .*What user or business problem/);
+    assert.equal(await box.read(QUESTIONS), before);
+    assert.match(await box.read(CONTEXT), /Nobody knows which slot is free/);
+  }));
+
+test("an answer written as a list keeps its items, and a note in the context stays", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--features", "TBD, ask Ravi");
+    await box.edit(QUESTIONS, "Which features are mandatory for the first launch? <!-- question:features -->\n  - Answer: TBD", "Which features are mandatory for the first launch? <!-- question:features -->\n  - Answer:\n    - Book a slot, with OTP\n    - Reports:\n      - daily\n      - monthly");
+    await box.ok("sync");
+    assert.match(await box.read(CONTEXT), /- Book a slot, with OTP\n- Reports: daily; monthly\n\n- TBD, ask Ravi\n/);
+    assert.match(await box.read(QUESTIONS), /question:features -->\n {2}- Answer: see 00-project-context\.md\n- \[ \]/);
+    assert.match(await box.read(PRD), /FR-002 \| Reports: daily; monthly/);
+  }));
+
+test("an answer that cannot be moved whole stays where it is", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    await reply(box, "problem", "Double bookings <!-- heard this from Asha -->");
+    await reply(box, "tech", "see the table in 07-trd.md");
+    const before = await box.read(QUESTIONS);
+    assert.match(await box.ok("sync"), /copy the answer to "What user or business problem/i);
+    assert.equal(await box.read(QUESTIONS), before);
+  }));
+
+test("a question opens again when its answer leaves the context", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--tech", "Node, Postgres", "--out", "Invoicing");
+    assert.match(await box.read(QUESTIONS), /\[x\] Which frontend.*\n {2}- Answer: see 00-project-context\.md/);
+    await box.edit(CONTEXT, "- Node\n- Postgres", "- TBD");
+    await box.edit(CONTEXT, "- Invoicing", "- TBD");
+    assert.match(await box.ok("sync"), /Opened 2 questions again/);
+    assert.match(await box.read(QUESTIONS), /\[ \] Which frontend.*\n {2}- Answer: TBD/);
+  }));
+
+test("a tick made by sync is taken back even when the answer line holds a note", () => {
+  const before = "- [ ] Which tech? <!-- question:tech -->\n  - Answer: TBD, ask Ravi\n";
+  const ticked = settleQuestions(before, context({ tech: ["Node"] })).content;
+  assert.match(ticked, /^- \[x\] .*\n {2}- Answer: TBD, ask Ravi\n$/);
+  const open = settleQuestions(ticked, context({}));
+  assert.deepEqual([open.content, open.reopened], [before, ["Which tech?"]]);
+  const own = before.replace("[ ]", "[x]");
+  assert.equal(settleQuestions(own, context({})).content, own, "a tick by the person stays");
+});
+
+test("a cleared requirements table comes back", () => {
+  const body = (text: string) => text.split("\n").slice(1, -1).join("\n");
+  const full = table("Leads", "Reports");
+  const cleared = full.replace(body(full), "");
+  assert.equal(sync(cleared, "Leads", "Reports").content, full);
+  const headOnly = full.replace(/\| FR-.*\n/g, "");
+  assert.equal(sync(headOnly, "Leads", "Reports").content, full);
+  const prose = full.replace(body(full), "We keep the list in the tracker.");
+  assert.equal(sync(prose, "Leads", "Reports").content, prose);
+});
+
+test("a reworded feature keeps its id, priority and criteria", () => {
+  const filled = table("Login", "Export").replace("| Login | Must | TBD |", "|  Login  | Should | Code in 10 s |");
+  for (const name of ["Log in", "Login: by phone", "Login with OTP", "Logins"]) {
+    const { content, notes } = sync(filled, name, "Export");
+    assert.match(content, new RegExp(`\\| FR-001 \\| ${name} \\| Should \\| Code in 10 s \\|`));
+    assert.doesNotMatch(content, /FR-003/);
+    assert.deepEqual(notes, [`renamed: Login -> ${name} (FR-001 kept)`]);
+    assert.equal(sync(content, name, "Export").content, content);
+    assert.deepEqual(sync(content, name, "Export").notes, []);
+  }
+});
+
+test("a different feature never inherits a row", () => {
+  const filled = table("Import customer data", "Login").replace("| Import customer data | Must | TBD |", "| Import customer data | Must | Reads CSV |");
+  for (const name of ["Export customer data", "Invoices"]) {
+    const { content, notes } = sync(filled, name, "Login");
+    assert.match(content, /FR-001 \| Import customer data \| Must \| Reads CSV/);
+    assert.match(content, new RegExp(`FR-003 \\| ${name} \\| Must \\| TBD`));
+    assert.match(notes[0]!, new RegExp(`Import customer data.*${name}`));
+  }
+  assert.match(sync(filled, "Import customers", "Log in").content, /FR-004/, "two changes at once are not guessed");
+});
+
+test("a row that is planned for later is not a conflict", () => {
+  const filled = table("Login", "Reports");
+  for (const priority of ["Won't", "Won’t have", "**Later**", "Out of scope"]) {
+    assert.deepEqual(sync(filled.replace("| Reports | Must", `| Reports | ${priority}`), "Login").notes, []);
+  }
+  assert.match(sync(filled, "Login").notes[0]!, /Reports/);
+});
+
+test("the same edit in the context and in a document does not freeze the block", () => {
+  const block = renderBlock("problem", "Lost in chats").replace("chats", "WhatsApp");
+  const adopted = syncDocument(block, context({ problem: "Lost in WhatsApp" }));
+  assert.equal(adopted.content, renderBlock("problem", "Lost in WhatsApp"));
+  const next = syncDocument(adopted.content, context({ problem: "Lost in WhatsApp and email" }));
+  assert.deepEqual([next.updated, next.kept], [["problem"], []]);
+});
+
+test("text outside the markers keeps every byte", () => {
+  const block = renderBlock("idea", "old").replaceAll("\n", "\r\n");
+  const text = `\uFEFF# Mine\r\none\ntwo\rthree  \n  ${block}  \nafter\r\nlast`;
+  const expected = text.replace(block, renderBlock("idea", "new\n\nidea").replaceAll("\n", "\r\n"));
+  assert.equal(syncDocument(text, context({ idea: "new\n\nidea" })).content, expected);
+  const first = `\uFEFF${renderBlock("idea", "old")}\n\r\n`;
+  assert.equal(syncDocument(first, context({ idea: "new" })).content, `\uFEFF${renderBlock("idea", "new")}\n\r\n`);
+
+  const questions = renderQuestionsDocument(context({})).replace("# Open Questions\n", "\uFEFF# Open Questions\r\n");
+  const settled = settleQuestions(questions, context({ problem: "p" })).content;
+  assert.ok(settled.startsWith("\uFEFF# Open Questions\r\n\nAnswer these"));
+});
+
+test("files on disk keep their byte order mark and mixed line endings", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    const brief = join(box.cwd, "docs", "03-project-brief.md");
+    await writeFile(brief, `\uFEFF${(await readFile(brief, "utf8")).replace("\n", "\r\n")}`);
+    await box.write("AGENTS.md", "\uFEFF# House rules\r\n\nUse tabs.\n");
+    await box.edit(CONTEXT, "Court booking", "Court and hall booking");
+    await box.ok("sync");
+    const after = await readFile(brief, "utf8");
+    assert.ok(after.startsWith("\uFEFF# Project Brief\r\n\n"));
+    assert.equal(after.match(/\r\n/g)!.length, 1);
+    await box.ok("handoff", "--merge");
+    const agents = await box.read("AGENTS.md");
+    assert.ok(agents.startsWith("\uFEFF# House rules\r\n\nUse tabs.\n\n<!-- beforecode:handoff"));
+  }));
+
+test("a plan with the default name is asked for one, but stays ready", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    assert.match(await box.read("docs/03-project-brief.md"), /^# Project Brief\n/);
+    assert.match((await box.json("doctor")).nextSteps.join("\n"), /name.*00-project-context\.md/);
+    await box.finish();
+    await box.ok("handoff");
+    assert.equal((await box.json("doctor")).ready, true);
+    await box.edit(CONTEXT, "Untitled Project", "CourtBook");
+    await box.ok("sync");
+    assert.deepEqual((await box.json("doctor")).nextSteps, ["Nothing. The plan is ready to build."]);
+  }));
+
+test("answers in every written form are read as a person means them", () => {
+  const saved = (questions: string, document = "# Project Context\n\n## Problem\n\nTBD\n\n## MVP Features\n\n- TBD\n") => {
+    const moved = moveAnswers(document, questions);
+    return { ...moved, context: parseContextDocument(moved.content), questions: settleQuestions(questions, parseContextDocument(moved.content), moved.lines).content };
+  };
+  const old = saved("- Which features are mandatory for MVP launch?\n  1. Login\n  2. Reports, monthly\n- Next?\n");
+  assert.deepEqual(old.context.features, ["Login", "Reports, monthly"]);
+  assert.equal(old.questions, "- [x] Which features are mandatory for MVP launch?\n  - Answer: see 00-project-context.md\n- Next?\n");
+  const lines = saved("- [ ] Why? <!-- question:problem -->\n  **Answer:** Slots clash.\n   ```\n   knows\n   ```\n");
+  assert.equal(lines.context.problem, "", "a code block cannot be moved");
+  assert.equal(lines.notes.length, 1);
+  assert.equal(saved("- [ ] Why? <!-- question:problem -->\n  **Answer:** Slots clash.\n    ## Nobody knows\n").context.problem, "Slots clash.\n### Nobody knows");
+  const lead = saved("- [ ] What? <!-- question:features -->\n  - Answer: These two:\n    - Login\n    - Export\n");
+  assert.deepEqual([lead.context.features, lead.notes.length], [[], 1]);
+  assert.equal(saved("- [ ] What? <!-- question:features -->\n  - Answer: ---\n").fields.length, 0, "it would not be read back");
+
+  const twice = saved("- [ ] Why? <!-- question:problem -->\n  - Answer: One\n- [ ] Why again? <!-- question:problem -->\n  - Answer: Two\n");
+  assert.deepEqual([twice.context.problem, twice.notes.length], ["One", 1]);
+  assert.match(twice.questions, /Answer: Two/);
+
+  const answer = "- [ ] Why? <!-- question:problem -->\n  - Answer: Clashes\n";
+  assert.equal(saved(answer, "\uFEFF# C\r\n\r\n## Problem\r\n<!-- hint -->\r\nTBD\r\n\r\n## Mine\nkeep\r\n").content, "\uFEFF# C\r\n\r\n## Problem\r\n<!-- hint -->\r\nClashes\r\n\r\n## Mine\nkeep\r\n");
+  assert.equal(saved(answer, "## Problem").content, "## Problem\n\nClashes\n");
+  assert.equal(saved(answer, "## Problem\nTBD, ask Ravi").content, "## Problem\n\nClashes\n\nTBD, ask Ravi");
+  assert.equal(saved(answer, "# C\n\n```\nopen").content, "# C\n\n```\nopen\n```\n\n## Problem\n\nClashes\n");
+  assert.equal(saved(answer, "# C\n\n## The problem\n\nTBD <!-- Asha knows -->\n").content, "# C\n\n## The problem\n\nClashes\n\nTBD <!-- Asha knows -->\n");
+});
+
+test("the same answer on both sides becomes a pointer", () => {
+  const questions = "- [ ] What? <!-- question:features -->\n  - Answer: export, Login\n  - my own note\n";
+  const settled = settleQuestions(questions, context({ features: ["Login", "Export"] }));
+  assert.equal(settled.content, "- [x] What? <!-- question:features -->\n  - Answer: see 00-project-context.md\n  - my own note\n");
+});
+
+test("conflicts are also returned as data", () => {
+  const filled = table("Login", "Reports", "Export").replace("| Export | Must", "| Export | Later");
+  assert.deepEqual(sync(filled, "Login").conflicts, [{ feature: "Reports", id: "FR-002", priority: "Must" }]);
+  assert.deepEqual(sync(filled, "Login", "Reports").conflicts, []);
+});
+
+test("a feature and its row that got the same new wording match again without a note", () => {
+  const { notes, content } = sync(table("Login", "Leads").replace("| Leads |", "| Contacts |"), "Login", "Contacts");
+  assert.deepEqual(notes, []);
+  assert.doesNotMatch(content, /FR-003/);
+});
+
+test("only a clear new wording counts as the same feature", () => {
+  const same = [["Login", "Log in"], ["Login", "Login: by phone"], ["Monthly PDF reports", "monthly reports in PDF"], ["Send recieved mail", "Send received mail"], ["Track leads", "Track the leads"], ["स्लॉट बुक करें", "स्लॉट बुक करें, OTP के साथ"]];
+  const other = [["Import data", "Export data"], ["Login", "Logout"], ["Login", "Login history"], ["Reports", "Delete reports"], ["Chat", "Chart"], ["Upload 5 files", "Upload 10 files"], ["???", "!!!"], ["Show prices", "Do not show prices"]];
+  for (const [a, b] of same) assert.ok(isRewording(a!, b!) && isRewording(b!, a!), `${a} / ${b}`);
+  for (const [a, b] of other) assert.ok(!isRewording(a!, b!) && !isRewording(b!, a!), `${a} / ${b}`);
+});
+
+test("requirements are read from any layout of the table", () => {
+  const block = table("Login | OTP", "Export").replace("| Export | Must | TBD |", "| Export | **Later** | Opens in Excel |");
+  assert.deepEqual(readRequirements(`# PRD\n\n| ID | Requirement |\n|---|---|\n| X-1 | Not this one |\n\n${block}\n`), [
+    { id: "FR-001", text: "Login | OTP", priority: "Must", criteria: "TBD", line: 10 },
+    { id: "FR-002", text: "Export", priority: "**Later**", criteria: "Opens in Excel", line: 11 }
+  ]);
+  const own = "\uFEFF| Priority | Requirement ID | Feature | How we check the criteria |\r\n|---|---|---|---|\r\n| P0 | A-7 | Login | Works |\r\n| Must | FR-002 | TBD | TBD |\r\n\r\n| ID | Other |\r\n|---|---|\r\n| 1 | x |\r\n";
+  assert.deepEqual(readRequirements(own), [{ id: "A-7", text: "Login", priority: "P0", criteria: "Works", line: 3 }]);
+  assert.deepEqual(readRequirements("# PRD\n\n```\n| ID | Feature |\n|---|---|\n| 1 | x |\n```\n"), []);
+  assert.deepEqual(readRequirements(table()), []);
+});

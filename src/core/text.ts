@@ -4,8 +4,28 @@ export function normalizeNewlines(text: string): string {
   return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
 
+/** The line ending most lines use, for text that is added. */
 export function detectEol(text: string): "\r\n" | "\n" {
-  return text.includes("\r\n") ? "\r\n" : "\n";
+  const all = text.match(/\r?\n/g) ?? [];
+  return all.filter((end) => end === "\r\n").length * 2 > all.length ? "\r\n" : "\n";
+}
+
+export interface RawLine {
+  text: string;
+  /** The line ending as it is in the file. Empty on the last line. */
+  end: string;
+}
+
+/** Splits text into the same lines as scanLines(), but joinRaw() gives back every byte of it. */
+export function splitRaw(text: string): RawLine[] {
+  const parts = text.split(/(\r\n|\r|\n)/);
+  const lines: RawLine[] = [];
+  for (let index = 0; index < parts.length; index += 2) lines.push({ text: parts[index]!, end: parts[index + 1] ?? "" });
+  return lines;
+}
+
+export function joinRaw(lines: RawLine[]): string {
+  return lines.map((line) => line.text + line.end).join("");
 }
 
 /** Short, stable fingerprint used to notice edits. It is not a security hash. */
@@ -46,7 +66,7 @@ export function closest(value: string, candidates: Iterable<string>): string | u
 }
 
 /** Edit distance where swapping two neighbouring letters counts as one mistake. */
-function editDistance(a: string, b: string): number {
+export function editDistance(a: string, b: string): number {
   const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i]);
   for (let j = 0; j <= b.length; j += 1) rows[0]![j] = j;
   for (let i = 1; i <= a.length; i += 1) {

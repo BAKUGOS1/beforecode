@@ -11,9 +11,9 @@ import {
   type Line,
   type Section
 } from "./markdown.js";
-import { neutralize } from "./blocks.js";
+import { appendText, neutralize } from "./blocks.js";
 import { isDecided, isUnknown } from "./placeholder.js";
-import { squash } from "./text.js";
+import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const UNKNOWN = "TBD";
 export const DEFAULT_NAME = "Untitled Project";
@@ -75,6 +75,11 @@ export function emptyContext(): ProjectContext {
 export function contextGaps(context: ProjectContext): string[] {
   const needed: (TextField | ListField)[] = ["idea", "problem", "users", "features"];
   return FIELDS.filter((field) => needed.includes(field.key) && !isSettled(context[field.key])).map((field) => field.title);
+}
+
+/** The heading of a field in the context file. */
+export function contextTitle(key: TextField | ListField): string {
+  return FIELDS.find((field) => field.key === key)!.title;
 }
 
 export function isSettled(value: string | string[]): boolean {
@@ -199,12 +204,49 @@ export function parseContextDocument(markdown: string): ProjectContext {
   const context = emptyContext();
   const { sections } = parseOutline(markdown);
   for (const field of FIELDS) {
-    // The official heading wins, so an extra "Summary" section cannot replace the idea.
-    const section =
-      sections.find((item) => findField(item.title, false) === field) ?? sections.find((item) => findField(item.title, true) === field);
+    const section = findSection(sections, field);
     if (section) assign(context, field, stripComments(section.lines), restore);
   }
   return context;
+}
+
+/** The official heading wins, so an extra "Summary" section cannot replace the idea. */
+function findSection(sections: Section[], field: Field): Section | undefined {
+  return sections.find((item) => findField(item.title, false) === field) ?? sections.find((item) => findField(item.title, true) === field);
+}
+
+/**
+ * Writes a value into an undecided section of the context file. A bare TBD is replaced.
+ * Anything else the person noted there stays below the value. Returns null when the value would not be read back.
+ */
+export function setContextField(markdown: string, key: TextField | ListField, value: string | string[]): string | null {
+  const field = FIELDS.find((item) => item.key === key)!;
+  const { title, preamble, sections } = parseOutline(markdown);
+  const section = findSection(sections, field);
+  const eol = detectEol(markdown);
+  const text = (Array.isArray(value) ? formatList(value) : formatText(value)).replaceAll("\n", eol);
+  let content: string;
+  if (section) {
+    const above = sections.slice(0, sections.indexOf(section)).reduce((count, item) => count + 1 + item.lines.length, preamble.length + (title === null ? 0 : 1));
+    const lines = splitRaw(markdown);
+    const start = above + 1;
+    const own = stripComments(section.lines);
+    const isBare = own.every((line) => isUnknown(BULLET.exec(line.text)?.[2] ?? line.text));
+    // A line that also holds a comment is not only a TBD, so it stays.
+    const bare = isBare ? own.flatMap((line, index) => (line.text.trim() && line.text === section.lines[index]!.text ? [start + index] : [])) : [];
+    if (bare.length) {
+      bare.forEach((index, position) => (lines[index] = position ? { text: "", end: "" } : { text, end: lines[index]!.end }));
+    } else {
+      const heading = lines[above]!;
+      const gap = lines[start]?.text.trim() ? eol : "";
+      lines[above] = { text: heading.text, end: `${heading.end || eol}${eol}${text}${eol}${gap}` };
+    }
+    content = joinRaw(lines);
+  } else content = appendText(markdown, `## ${field.title}${eol}${eol}${text}`);
+
+  const saved = parseContextDocument(content)[key];
+  const isRead = Array.isArray(value) ? value.every((item) => saved.includes(squash(item))) : squash(String(saved)).startsWith(squash(restore(text)));
+  return isRead && isSettled(saved) ? content : null;
 }
 
 /**
@@ -263,7 +305,8 @@ export function formatList(items: string[]): string {
   return items.length ? items.map((item) => `- ${neutralize(squash(item))}`).join("\n") : `- ${UNKNOWN}`;
 }
 
-function restore(text: string): string {
+/** Turns the output of neutralize() back into what the person wrote. */
+export function restore(text: string): string {
   return text.replaceAll("&lt;!--", "<!--").replaceAll("--&gt;", "-->");
 }
 

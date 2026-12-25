@@ -266,7 +266,7 @@ test("documents are found by exact name, number or alias", () => {
 
 test("questions are answered by a tick, by an answer or by the context", () => {
   const document = renderQuestionsDocument(context({ idea: "x" }));
-  assert.equal(parseQuestions(document).some((question) => question.id === "idea"), false);
+  assert.deepEqual(parseQuestions(document).filter((question) => question.answered).map((question) => question.id), ["idea"]);
   const settled = settleQuestions(document, context({ idea: "x", problem: "p" }));
   assert.equal(settled.settled.length, 1);
   assert.match(settled.content, /- \[x\] What user or business problem.*\n {2}- Answer: see 00-project-context\.md/);

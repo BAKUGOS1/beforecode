@@ -127,10 +127,12 @@ export async function applyChanges(cwd: string, changes: FileChange[]): Promise<
   const done: PreparedChange[] = [];
   let current = "";
   try {
-    for (const { change, target, temporary } of prepared) {
+    for (const { change, target, temporary, original } of prepared) {
       current = change.path;
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(temporary, change.content, { encoding: "utf8", flag: "wx" });
+      // Reading drops the byte order mark, so an update puts it back.
+      const mark = change.action === "update" && original?.subarray(0, 3).toString("hex") === "efbbbf" ? "\uFEFF" : "";
+      await writeFile(temporary, mark + change.content, { encoding: "utf8", flag: "wx" });
     }
     for (const item of prepared) {
       current = item.change.path;

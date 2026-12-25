@@ -1,3 +1,4 @@
+import { CONTEXT_FILE } from "../../core/context.js";
 import { plural } from "../../core/text.js";
 import { flag, type Command } from "../command.js";
 import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
@@ -14,6 +15,7 @@ export const sync: Command = {
     const result = await project.sync({ dryRun: flag(input.values, "dry-run") });
     const { report } = result;
     const lines = result.changes.length ? writeReport(result) : [report.unmanaged.length ? "Nothing to update." : "Everything is already up to date."];
+    if (report.moved.length) lines.push(`Moved ${plural(report.moved.length, "answer")} into ${project.path(CONTEXT_FILE)}: ${report.moved.join(", ")}`);
     if (report.settled.length) lines.push(`Ticked ${plural(report.settled.length, "question")} that the context now answers`);
     if (report.reopened.length) lines.push(`Opened ${plural(report.reopened.length, "question")} again, because the context no longer answers ${report.reopened.length === 1 ? "it" : "them"}`);
     if (report.kept.length) {
