@@ -1,17 +1,23 @@
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { BeforeCodeError } from "../errors.js";
+import { isPortableName } from "../core/pack.js";
 
 export const STATE_FOLDER = ".beforecode";
+const BACKUPS = `${STATE_FOLDER}/backups`;
+const STATE_IGNORE = `${STATE_FOLDER}/.gitignore`;
 
 export interface FileChange {
   /** Path inside the project, with forward slashes. */
   path: string;
   content: string;
   action: "create" | "update" | "replace";
+  /** The text this change was made from. The write stops when the file says something else by then. */
+  expected?: string | undefined;
 }
 
 export interface ApplyResult {
@@ -78,6 +84,18 @@ export function insideProject(cwd: string, path: string, label: string): string 
   return toPosix(relative(resolve(cwd), absolute));
 }
 
+/** Folders that belong to other tools, or that Git never sees. */
+const FOREIGN_FOLDERS = [".git", STATE_FOLDER, "node_modules"];
+
+/** Checks a folder that a person chose: inside the project, and usable on every system. */
+export function chosenFolder(cwd: string, path: string, label: string): string {
+  const folder = insideProject(cwd, path, label);
+  const wrong = folder.split("/").find((name) => !isPortableName(name) || FOREIGN_FOLDERS.includes(name.toLowerCase()));
+  if (wrong === undefined) return folder;
+  const reason = isPortableName(wrong) ? "it is not a place for documents" : "it does not work on Windows";
+  throw new BeforeCodeError("BAD_FOLDER", `${label} cannot use the name "${wrong}": ${reason}.`, 'Choose a plain folder name, such as "docs".');
+}
+
 /** Follows links, so a linked folder or file cannot lead a write out of the project. */
 async function assertRealPathInside(cwd: string, path: string): Promise<void> {
   const root = await realpath(cwd);
@@ -102,11 +120,16 @@ interface PreparedChange {
   original: Buffer | null;
 }
 
-/**
- * The only function that writes to a project. It checks everything first, saves the old
- * versions, and then puts the new files in place. When one file fails, all are put back.
- */
-export async function applyChanges(cwd: string, changes: FileChange[]): Promise<ApplyResult> {
+function fileChanged(path: string): BeforeCodeError {
+  return new BeforeCodeError("FILE_CHANGED", `${path} changed while BeforeCode was running.`, "Nothing was written. Run the command again to use the new text.");
+}
+
+function writeFailed(path: string, reason: string): BeforeCodeError {
+  return new BeforeCodeError("WRITE_FAILED", `Could not write ${path}: ${reason}.`, "All files are as they were before.");
+}
+
+/** Every check that needs no writing. A dry run uses it too, so it promises only what can be done. */
+export async function prepareChanges(cwd: string, changes: FileChange[]): Promise<PreparedChange[]> {
   const prepared: PreparedChange[] = [];
   for (const change of changes) {
     insideProject(cwd, change.path, "The target");
@@ -117,12 +140,32 @@ export async function applyChanges(cwd: string, changes: FileChange[]): Promise<
     if (change.action === "create") {
       if (await lstat(path).catch(() => null)) throw new BeforeCodeError("FILE_EXISTS", `${change.path} already exists. Nothing was changed.`);
     } else {
-      original = await readFile(target);
+      original = await readFile(target).catch((error: unknown) => {
+        throw errorCode(error) === "ENOENT" ? fileChanged(change.path) : error;
+      });
+      if (change.expected !== undefined && decodeText(original) !== change.expected) throw fileChanged(change.path);
       if (change.action === "update" && !isUtf8(original)) throw notUtf8(change.path);
+      // Only Windows refuses to replace a read-only file.
+      if (process.platform === "win32") {
+        await access(target, constants.W_OK).catch((error: unknown) => {
+          throw writeFailed(change.path, describe(error));
+        });
+      }
     }
     prepared.push({ change, target, temporary: `${target}.${randomUUID().slice(0, 8)}.tmp`, original });
   }
+  if (prepared.some((item) => item.original !== null)) {
+    for (const path of [BACKUPS, STATE_IGNORE]) await assertRealPathInside(cwd, path);
+  }
+  return prepared;
+}
 
+/**
+ * The only function that writes to a project. It checks everything first, saves the old
+ * versions, and then puts the new files in place. When one file fails, all are put back.
+ */
+export async function applyChanges(cwd: string, changes: FileChange[]): Promise<ApplyResult> {
+  const prepared = await prepareChanges(cwd, changes);
   const backup = await saveBackup(cwd, prepared);
   const done: PreparedChange[] = [];
   let current = "";
@@ -136,44 +179,59 @@ export async function applyChanges(cwd: string, changes: FileChange[]): Promise<
       current = item.change.path;
       // A new file must not replace one that appeared in the meantime.
       if (item.original === null) await copyFile(item.temporary, item.target, constants.COPYFILE_EXCL);
-      else await rename(item.temporary, item.target);
+      else await replaceFile(item, item.original);
       done.push(item);
     }
   } catch (error) {
     const restored = await putBack(done);
-    const reason = errorCode(error) === "EEXIST" ? "the file already exists" : describe(error);
-    throw new BeforeCodeError(
-      "WRITE_FAILED",
-      `Could not write ${current}: ${reason}.`,
-      restored ? "All files are as they were before." : `Some files were already changed. The old versions are in ${backup}.`
-    );
+    const known = error instanceof BeforeCodeError ? error : writeFailed(current, errorCode(error) === "EEXIST" ? "the file already exists" : describe(error));
+    if (restored) throw known;
+    throw new BeforeCodeError(known.code, known.message, `Some files were already changed.${backup ? ` The old versions are in ${backup}.` : ""}`);
   } finally {
     await Promise.all(prepared.map(({ temporary }) => rm(temporary, { force: true })));
   }
   return { backup };
 }
 
+/**
+ * Puts the new version in place, unless somebody saved the file since it was read. Windows
+ * refuses this while a virus scanner or an editor has the file open. That is often over in a
+ * moment, so it tries again for about a second.
+ */
+async function replaceFile({ change, target, temporary }: PreparedChange, original: Buffer): Promise<void> {
+  for (let pause = 20; ; pause *= 2) {
+    try {
+      if (!(await readFile(target)).equals(original)) throw fileChanged(change.path);
+      return await rename(temporary, target);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") throw fileChanged(change.path);
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+      if (pause > 1000) throw writeFailed(change.path, "the file is in use by another program");
+    }
+    await wait(pause);
+  }
+}
+
 async function saveBackup(cwd: string, prepared: PreparedChange[]): Promise<string | null> {
   const overwritten = prepared.filter((item) => item.original !== null);
   if (!overwritten.length) return null;
-  const folder = `${STATE_FOLDER}/backups/${timestamp()}-${randomUUID().slice(0, 4)}`;
-  const ignore = `${STATE_FOLDER}/.gitignore`;
-  await assertRealPathInside(cwd, folder);
-  await assertRealPathInside(cwd, ignore);
+  const folder = `${BACKUPS}/${timestamp()}-${randomUUID().slice(0, 4)}`;
   for (const { change, original } of overwritten) {
     const path = join(cwd, folder, change.path);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, original!);
   }
-  if ((await readOptional(join(cwd, ignore))) === null) await writeFile(join(cwd, ignore), "backups/\n", { flag: "wx" });
+  if ((await readOptional(join(cwd, STATE_IGNORE))) === null) await writeFile(join(cwd, STATE_IGNORE), "backups/\n", { flag: "wx" });
   return folder;
 }
 
 async function putBack(done: PreparedChange[]): Promise<boolean> {
   let complete = true;
-  for (const { target, original } of done) {
+  for (const { change, target, original } of done) {
     try {
-      if (original === null) await rm(target, { force: true });
+      // Text that was saved after our own write is newer than both versions, so it stays.
+      if (!(await readFile(target)).equals(Buffer.from(change.content))) complete = false;
+      else if (original === null) await rm(target, { force: true });
       else await writeFile(target, original);
     } catch {
       complete = false;

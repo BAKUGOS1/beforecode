@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { BeforeCodeError } from "../errors.js";
 import { READY_SCORE, type ProjectAudit, type SectionStatus } from "../core/audit.js";
 import { plural } from "../core/text.js";
@@ -9,25 +10,43 @@ export const OPTIONS = {
   docs: { type: "string", value: "<folder>", description: "Documentation folder, default: docs" },
   name: { type: "string", value: "<name>", description: "Project name" },
   pack: { type: "string", value: "<pack>", multiple: true, description: "Use an extra template pack and remember it" },
+  here: { type: "boolean", description: "Make a separate plan in this folder, although a folder above has one" },
   force: { type: "boolean", description: "Replace existing files. The old versions are backed up first" },
   "dry-run": { type: "boolean", description: "Show what would change without writing anything" },
   "min-score": { type: "string", value: "<0-100>", description: "Exit with code 1 when the score is lower" }
 } satisfies Record<string, OptionSpec>;
 
-export function openProject({ values, io }: CommandInput): Promise<Project> {
-  return Project.open({
-    cwd: io.cwd,
-    type: text(values, "type"),
-    docs: text(values, "docs"),
-    name: text(values, "name"),
-    packs: many(values, "pack")
-  });
+export function openProject({ values, io, root }: CommandInput): Promise<Project> {
+  // A path on the command line starts where it was typed, which can be below the project folder.
+  const path = (typed: string) => (root === io.cwd ? typed : resolve(io.cwd, typed));
+  const docs = text(values, "docs");
+  // The only name that Project.open() looks up is the one from --type.
+  return typedName(() =>
+    Project.open({
+      cwd: root,
+      type: text(values, "type"),
+      docs: docs === undefined ? undefined : path(docs),
+      name: text(values, "name"),
+      packs: many(values, "pack").map((pack) => (pack.startsWith(".") ? path(pack) : pack))
+    })
+  );
+}
+
+/** An unknown name on the command line is wrong usage. The same name in a file is not. */
+export async function typedName<T>(find: () => T | Promise<T>): Promise<T> {
+  try {
+    return await find();
+  } catch (error) {
+    if (error instanceof BeforeCodeError && error.code === "UNKNOWN_NAME") throw new BeforeCodeError("USAGE", error.message, error.hint);
+    throw error;
+  }
 }
 
 const VERBS = { create: ["Created", "Would create"], update: ["Updated", "Would update"], replace: ["Replaced", "Would replace"] } as const;
 
 export function writeReport(result: WriteResult): string[] {
   const lines = result.changes.map((change) => `${VERBS[change.action][result.dryRun ? 1 : 0]} ${change.path}`);
+  if (result.docsMoved) lines.push(`Documentation folder: ${result.docsMoved.from} -> ${result.docsMoved.to}`);
   if (result.skipped.length) lines.push(`Kept ${plural(result.skipped.length, "existing file")} unchanged`);
   if (result.backup) lines.push(`Old versions saved in ${result.backup}`);
   if (result.dryRun) lines.push("Dry run: nothing was written.");
@@ -39,11 +58,13 @@ export function writeData(result: WriteResult): Record<string, unknown> {
     dryRun: result.dryRun,
     changes: result.changes.map(({ path, action }) => ({ path, action })),
     skipped: result.skipped,
-    backup: result.backup
+    backup: result.backup,
+    docsMoved: result.docsMoved
   };
 }
 
-export function verdict(audit: ProjectAudit): string {
+export function verdict(project: Project, audit: ProjectAudit): string {
+  if (!project.files.size) return `No plan found in ${project.docsPath}. Run beforecode start to make one.`;
   const unfinished = countSections(audit, "partial", "empty", "missing");
   if (audit.ready) {
     return unfinished
@@ -66,8 +87,8 @@ function countSections(audit: ProjectAudit, ...statuses: SectionStatus[]): numbe
     .filter((section) => statuses.includes(section.status)).length;
 }
 
-export function auditData(audit: ProjectAudit): Record<string, unknown> {
-  return { ...audit };
+export function auditData(project: Project, audit: ProjectAudit): Record<string, unknown> {
+  return { planFound: project.files.size > 0, ...audit };
 }
 
 /** 0 when the score is high enough or no limit was given, otherwise 1. */

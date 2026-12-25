@@ -31,17 +31,19 @@ export const start: Command = {
     type: OPTIONS.type,
     docs: OPTIONS.docs,
     pack: OPTIONS.pack,
+    here: OPTIONS.here,
     force: OPTIONS.force,
     "dry-run": OPTIONS["dry-run"]
   },
   examples: ["beforecode start", "beforecode start --from idea.md", 'beforecode start --idea "CRM for small teams" --type crm'],
+  plan: "new",
 
   async run(input) {
     const { values, io } = input;
     const project = await openProject(input);
     const write = { force: values.force === true, dryRun: values["dry-run"] === true };
     // Stop before asking ten questions when the answers could not be saved.
-    if (project.hasContext && !write.force) await project.start(emptyContext(), write);
+    await project.start(emptyContext(), { ...write, dryRun: true });
 
     const given = await readContext(input, project.registry);
     const context = given ?? (await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values));

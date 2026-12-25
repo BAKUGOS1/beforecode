@@ -1,6 +1,6 @@
 import { BeforeCodeError } from "../../errors.js";
 import { flag, type Command } from "../command.js";
-import { OPTIONS, openProject, writeData, writeReport } from "../shared.js";
+import { OPTIONS, openProject, typedName, writeData, writeReport } from "../shared.js";
 
 export const add: Command = {
   name: "add",
@@ -13,6 +13,7 @@ export const add: Command = {
     const template = input.positionals[0];
     if (!template) throw new BeforeCodeError("USAGE", "Which document should be added?", "Example: beforecode add prd");
     const project = await openProject(input);
+    await typedName(() => project.registry.template(template));
     const result = await project.add(template, { force: flag(input.values, "force"), dryRun: flag(input.values, "dry-run") });
     const lines = writeReport(result);
     return { text: lines.length ? lines : ["Nothing to do."], data: writeData(result) };

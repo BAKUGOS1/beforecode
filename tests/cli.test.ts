@@ -236,10 +236,10 @@ describe("command line", { concurrency: 8 }, () => {
       };
       await fails(/Did you mean "start"/, 2, "strat");
       await fails(/Did you mean --idea/, 2, "start", "--idae", "x");
-      await fails(/Did you mean "saas"/, 1, "init", "--type", "sass");
+      await fails(/Did you mean "saas"/, 2, "init", "--type", "sass");
       await fails(/Unexpected text: two/, 2, "add", "prd", "two");
       await fails(/Which document/, 2, "add");
-      await fails(/Unknown project type: constructor/, 1, "init", "--type", "constructor");
+      await fails(/Unknown project type: constructor/, 2, "init", "--type", "constructor");
       await fails(/no docs\/00-project-context\.md/, 1, "sync");
       await box.write(".beforecoderc.json", "{ nope");
       await fails(/not valid JSON/, 1, "check");

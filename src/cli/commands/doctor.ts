@@ -1,3 +1,4 @@
+import { BeforeCodeError } from "../../errors.js";
 import type { ProjectAudit } from "../../core/audit.js";
 import { CONTEXT_FILE } from "../../core/context.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
@@ -19,11 +20,11 @@ export const doctor: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
-    const { outdated, unmanaged } = await previewSync(project);
+    const { outdated, unmanaged, syncProblem } = await previewSync(project);
     const handoff = await project.handoffState();
-    const steps = nextSteps(audit, project, outdated.length > 0, handoff);
+    const steps = [...(syncProblem ? [syncProblem] : []), ...nextSteps(audit, project, outdated.length > 0, handoff)];
 
-    const text = [`${audit.label}: ${audit.score}% ready`, verdict(audit)];
+    const text = [`${audit.label}: ${audit.score}% ready`, verdict(project, audit)];
     const weak = audit.documents.filter((doc) => doc.file && doc.score < 100);
     for (const doc of weak) {
       text.push("", `${doc.file}  ${doc.score}%${doc.required ? "" : "  (optional, not in the score)"}`);
@@ -38,14 +39,20 @@ export const doctor: Command = {
     if (unmanaged.length) text.push("", "Without markers, so sync cannot update them:", ...unmanaged.map(({ file, blocks }) => `  - ${file}: ${blocks.join(", ")}`));
     text.push("", "Next steps:", ...steps.map((step, index) => `${index + 1}. ${step}`), ...lines);
 
-    return { text, data: { ...auditData(audit), outdated, unmanaged, handoff, config: project.hasConfig, nextSteps: steps }, exitCode };
+    return { text, data: { ...auditData(project, audit), outdated, unmanaged, syncProblem, handoff, config: project.hasConfig, nextSteps: steps }, exitCode };
   }
 };
 
-async function previewSync(project: Project): Promise<{ outdated: string[]; unmanaged: SyncReport["unmanaged"] }> {
-  if (!project.hasContext || project.unknownType) return { outdated: [], unmanaged: [] };
-  const { changes, report } = await project.sync({ dryRun: true });
-  return { outdated: changes.map((change) => change.path), unmanaged: report.unmanaged };
+async function previewSync(project: Project): Promise<{ outdated: string[]; unmanaged: SyncReport["unmanaged"]; syncProblem: string | null }> {
+  if (!project.hasContext || project.unknownType) return { outdated: [], unmanaged: [], syncProblem: null };
+  try {
+    const { changes, report } = await project.sync({ dryRun: true });
+    return { outdated: changes.map((change) => change.path), unmanaged: report.unmanaged, syncProblem: null };
+  } catch (error) {
+    // Doctor changes nothing, so what would stop sync is one more thing to fix.
+    if (!(error instanceof BeforeCodeError)) throw error;
+    return { outdated: [], unmanaged: [], syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
+  }
 }
 
 function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, handoff: { agents: HandoffState; handoff: HandoffState }): string[] {

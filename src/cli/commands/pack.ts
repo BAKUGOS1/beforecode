@@ -11,6 +11,7 @@ export const pack: Command = {
   maxPositionals: 2,
   options: {},
   examples: ["beforecode pack new ./packs/health", "beforecode pack check ./packs/health"],
+  plan: "none",
   async run({ positionals, io }) {
     const [action, folder] = positionals;
     if ((action !== "new" && action !== "check") || !folder) {

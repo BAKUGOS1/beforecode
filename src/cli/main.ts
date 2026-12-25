@@ -1,6 +1,8 @@
+import { resolve } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { BeforeCodeError } from "../errors.js";
 import { closest } from "../core/text.js";
+import { findProjectRoot } from "../workspace/config.js";
 import { VERSION } from "../workspace/package-info.js";
 import { errorCode } from "../workspace/files.js";
 import type { Command, CommandOutput, Io, OptionSpec, Values } from "./command.js";
@@ -15,8 +17,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     print(io, json ? [JSON.stringify({ ok: (output.exitCode ?? 0) === 0, ...output.data }, null, 2)] : output.text);
     return output.exitCode ?? 0;
   } catch (error) {
-    const known = error instanceof BeforeCodeError ? error : fromSystem(error);
-    if (!known) throw error;
+    const known = error instanceof BeforeCodeError ? error : (fromSystem(error) ?? unexpected(error));
+    if (process.env.BEFORECODE_DEBUG && error instanceof Error) io.stderr.write(`${error.stack}\n`);
     if (json) {
       print(io, [JSON.stringify({ ok: false, error: { code: known.code, message: known.message, hint: known.hint ?? null } }, null, 2)]);
     } else {
@@ -27,8 +29,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
 }
 
 async function dispatch(argv: string[], io: Io): Promise<CommandOutput> {
-  const [first, ...rest] = argv;
-  if (first === "version" || first === "--version") return { text: [`beforecode ${VERSION}`], data: { version: VERSION } };
+  // main() has already seen --json, so here it is only skipped when it stands before the command.
+  const start = argv.findIndex((item) => item !== "--json");
+  const [first, ...rest] = start < 0 ? [] : argv.slice(start);
+  if (first === "version" || first === "--version" || first === "-v") return versionOutput();
   if (first === undefined || first === "help" || first === "--help" || first === "-h") {
     const topic = rest.find((item) => !item.startsWith("-"));
     if (topic) return helpFor(findCommand(topic));
@@ -37,8 +41,26 @@ async function dispatch(argv: string[], io: Io): Promise<CommandOutput> {
 
   const command = findCommand(first);
   const { values, positionals } = parse(command, rest);
+  if (values.version) return versionOutput();
   if (values.help) return helpFor(command);
-  return command.run({ positionals, values, io });
+  if (command.plan === "none") return command.run({ positionals, values, io, root: io.cwd });
+
+  const root = await projectRoot(command, values, io.cwd);
+  const output = await command.run({ positionals, values, io, root });
+  const note = root === io.cwd ? [] : [`Using the plan in ${root}`, ""];
+  return { ...output, text: [...note, ...output.text], data: { root, ...output.data } };
+}
+
+/** The folder of the nearest plan, or this folder. A second plan below another needs --here. */
+async function projectRoot(command: Command, values: Values, cwd: string): Promise<string> {
+  const found = await findProjectRoot(cwd);
+  if (found === null || found === resolve(cwd) || values.here) return cwd;
+  if (command.plan !== "new") return found;
+  throw new BeforeCodeError("PLAN_ABOVE", `There is already a plan in ${found}.`, `Run beforecode ${command.name} there, or add --here to make a separate plan in this folder.`);
+}
+
+function versionOutput(): CommandOutput {
+  return { text: [`beforecode ${VERSION}`], data: { version: VERSION } };
 }
 
 function helpFor(command: Command): CommandOutput {
@@ -53,10 +75,11 @@ function findCommand(name: string): Command {
 }
 
 function parse(command: Command, args: string[]): { values: Values; positionals: string[] } {
-  const specs: Record<string, OptionSpec> = { ...command.options, json: GLOBAL_OPTIONS.json!, help: GLOBAL_OPTIONS.help! };
+  const specs: Record<string, OptionSpec> = { ...command.options, ...GLOBAL_OPTIONS };
   const options: NonNullable<ParseArgsConfig["options"]> = {};
   for (const [name, spec] of Object.entries(specs)) options[name] = { type: spec.type, multiple: spec.multiple ?? false };
   options.help = { ...options.help!, short: "h" };
+  options.version = { ...options.version!, short: "v" };
 
   let parsed;
   try {
@@ -89,6 +112,12 @@ function fromSystem(error: unknown): BeforeCodeError | null {
   if (code === "EBUSY") return new BeforeCodeError(code, `${path} is in use by another program.`);
   if (code === "ENOSPC") return new BeforeCodeError(code, "The disk is full.");
   return new BeforeCodeError(code, error.message);
+}
+
+/** A mistake in BeforeCode itself still has to be one readable message, or one JSON object. */
+function unexpected(error: unknown): BeforeCodeError {
+  const message = error instanceof Error ? error.message : String(error);
+  return new BeforeCodeError("INTERNAL", `Something unexpected went wrong: ${message}`, "Please report this: https://github.com/BAKUGOS1/beforecode/issues (BEFORECODE_DEBUG=1 shows the details)");
 }
 
 function print(io: Io, lines: string[]): void {
