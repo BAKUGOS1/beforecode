@@ -22,11 +22,13 @@
 - Template packs
 - AI handoff with the real project facts
 
-## Next
+## v0.4
 
 - Traceability: which requirement has a test and a task
+- Contradictions block a plan, and gaps are listed
 - One answer reaches every document that needs it
 - Project types with their own sections and questions
+- One step at a time with `next` and `done`, and a skill for coding agents
 - An example plan that is made with BeforeCode and ready
 
 ## Later

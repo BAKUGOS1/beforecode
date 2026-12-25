@@ -33,7 +33,9 @@ To try this example, replace the new `packs/health/pack.json`:
       "label": "Clinic software",
       "bestFor": "Patient records and appointments",
       "documents": ["project-brief", "prd", "consent-plan", "qa-test-plan"],
-      "keywords": ["clinic", "patient"]
+      "sections": { "prd": "prd.health.md" },
+      "questions": [{ "id": "consent", "group": "Clinic", "text": "Who gives consent for a child?" }],
+      "keywords": ["clinic", "patient", "doctor?"]
     }
   }
 }
@@ -44,8 +46,11 @@ To try this example, replace the new `packs/health/pack.json`:
 | `category` | The area in `beforecode score` |
 | `aliases` | Other file names that count as this document |
 | `required` | Headings the document must have. The template must contain them too. A list inside the list means any one of them is enough |
+| `repeatable` | Optional. `true` when a plan can hold many of this document, such as `decision-record`. Each one gets a title and a number |
 | `documents` | Templates in reading order, from this pack or from BeforeCode |
-| `keywords` | Whole words in the idea that suggest this type |
+| `sections` | Optional. Sections that this type adds to the end of a template. All of them are required |
+| `questions` | Optional. Questions that this type adds to `01-open-questions.md`. An `id` has small letters, digits and hyphens, and must be new in the pack and in BeforeCode |
+| `keywords` | Whole words or phrases in the idea that suggest this type. A word with `?` at the end is weak: it counts only when a second keyword matches |
 | `boilerplate` | Optional. Text from older versions of your templates that must not count as real content. A line is always ignored. A list of lines is ignored only when a section holds exactly those lines in a document that was made from an old template |
 
 A template or type with an existing name replaces the original one.
@@ -59,9 +64,9 @@ Write `TBD` where the person has to add something, and put help in an HTML comme
 
 ## Who gives consent
 
-<!-- The patient, a parent, or both? -->
+<!-- The answer comes from the open questions. -->
 
-TBD
+{{block:answer-consent}}
 
 ## Records
 
@@ -75,7 +80,27 @@ TBD
 ```
 
 - `{{projectName}}` and `{{projectType}}` work anywhere in the text.
-- A block must be alone on its line, and `beforecode sync` keeps it up to date: `idea`, `problem`, `users`, `features`, `features-table`, `out-of-scope`, `tech`, `ai-mode`, `deadline`.
+- A block must be alone on its line, and `beforecode sync` keeps it up to date.
+
+| Block | Shows |
+|---|---|
+| `idea`, `problem`, `users`, `goals`, `features`, `out-of-scope`, `tech`, `ai-mode`, `deadline`, `commands` | A part of the project context |
+| `features-table` | The requirements table, with one row for each feature |
+| `answer-<question id>` | The answer to an open question |
+
+The questions of BeforeCode have the ids `idea`, `problem`, `features`, `scope`, `metric`, `users`, `first-action`, `screens`, `tech`, `data`, `integrations`, `critical`, `manual` and `limits`. The `questions` of your types work too, such as `answer-consent` above.
+
+## Sections for one type
+
+A type can add sections to a template without a copy of it, also to a template of BeforeCode. The file holds only sections with a `##` heading, and none that the template has already. For the example, save this as `packs/health/prd.health.md`:
+
+```md
+## Appointment Rules
+
+<!-- How late can a patient cancel, and what happens then? -->
+
+TBD
+```
 
 ## Use it
 
@@ -88,7 +113,7 @@ npx beforecode start --pack ./packs/health --type health
 
 The pack is saved in `.beforecoderc.json`, so later commands use it too.
 
-For a plan that already exists, set `Project Type` to `health` in `docs/00-project-context.md`, then run `npx beforecode init --pack ./packs/health`. Run `npx beforecode init` again whenever the pack gets a new document. Your own files stay as they are.
+For a plan that already exists, set `Project Type` to `health` in `docs/00-project-context.md`, then run `npx beforecode init --pack ./packs/health`. Run `npx beforecode init` again whenever the pack gets a new document, section or question. It adds what is missing and keeps your text.
 
 ## Share one
 

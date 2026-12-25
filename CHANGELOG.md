@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.4.0
+
+A plan now leads to the code: requirements, tests and tasks are linked, contradictions are found, and an agent gets one task at a time.
+
+### Added
+
+- `beforecode next` shows the one next thing: a gap in the plan, or a task with its requirement, acceptance criteria, tests and commands. `beforecode done BP-001` marks a task done.
+- `beforecode trace` shows which tests and tasks name each requirement.
+- `beforecode check --strict` fails when the plan is not ready, out of date or has a gap, and says why.
+- `beforecode handoff --skill` writes a skill for Claude Code and Codex.
+- Each project type has its own documents, and most have their own sections, such as refunds for a store or offline use for a mobile app. AI agents get the new documents Agent Design and Evaluation Plan.
+- Goals and Commands in the project context. The interview asks for goals, and `--goals` sets them.
+- An answer in the open questions reaches every document that shows it. Sections such as "Success metrics" in an idea file become answers.
+- `beforecode add decision-record "Use Postgres"` makes numbered decision records.
+- Commands work from any subfolder. `--here` makes a separate plan inside another project.
+- Template packs can add sections and questions to a type, repeat a document, use weak keywords, and show goals, commands and answers.
+- The SaaS CRM Pro example is now a finished plan made with BeforeCode. It passes the strict check.
+
+### Changed
+
+- A plan is not ready while a required section is empty, a planned requirement is no longer in v1, a test or task names an id that does not exist, or tasks wait for each other.
+- `AGENTS.md` starts with the plan status and the commands. It lists each requirement with its id, priority and acceptance criteria.
+- `init` also adds the sections and questions that an existing plan lacks. Before, it added only documents.
+- `sync` moves decided answers from the open questions into the project context.
+- Features below "Later" or "Won't have" are not part of v1, in the idea file and in the project context.
+- `start --from` says what it understood, what it kept in the idea and what is missing.
+- `--docs` on `start` and `init` no longer moves an existing plan silently.
+- An unknown name of a type or template on the command line exits with code 2.
+- The npm package no longer has the folders `checklists` and `prompts`.
+
+### Fixed
+
+- Many more headings and labels in idea files are understood, also common Hindi and Hinglish names.
+- "Not sure", "pata nahi" and "to be decided" count as not decided.
+- The project type is guessed more carefully. One word such as "store" or "lead" is not enough.
+- A small new wording of a feature keeps its row, priority and acceptance criteria. The id of a deleted requirement is not used again while a document still names it.
+- `sync` changes no byte outside the markers, also no line ending.
+- An edit that you make while a command runs is not overwritten. The command stops instead.
+- Interview answers that cannot be saved are printed, so they are not lost.
+
+### When you upgrade
+
+Your documents from 0.1, 0.2 and 0.3 keep working. A plan that was ready can now be not ready, because the check looks at more.
+
+1. Run `npx beforecode init`. It adds the new documents, sections and questions of your project type and keeps your text. All types except `small` get something new.
+2. Fill them in, or write `N/A` where one does not apply.
+3. Run `npx beforecode sync`, which also brings `AGENTS.md` up to date, and then `npx beforecode doctor`. A plan from 0.1 has no context file yet. `npx beforecode start` adds it and keeps your documents.
+
+- `crm` and `mobile` now need a TRD. `ai-agent` now needs Agent Design and Evaluation Plan.
+- `crm` no longer needs an SRS, and `ai-agent` no longer needs a database schema and API documentation. If you have these files, they stay.
+- To add Goals or Commands to an old context file, write the heading `## Goals` or `## Commands` yourself. The [usage guide](docs/cli-usage.md#plans-from-older-versions) says how to show goals and answers in older documents.
+- In scripts, `--json` has new keys, and a wrong name on the command line now has the error code `USAGE`.
+
 ## 0.3.0
 
 Every command now runs on one TypeScript engine.
