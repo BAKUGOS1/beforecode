@@ -4,8 +4,8 @@ import fs, { appendFile, chmod, mkdir, mkdtemp, readFile, rm, symlink } from "no
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Readable, Writable } from "node:stream";
-import { test } from "node:test";
+import { PassThrough, Readable, Writable } from "node:stream";
+import { test, type TestContext } from "node:test";
 import { Project } from "../src/index.js";
 import { main } from "../src/cli/main.js";
 import { applyChanges } from "../src/workspace/files.js";
@@ -22,6 +22,38 @@ async function runIn(cwd: string, ...args: string[]): Promise<Run> {
   const sink = (key: "out" | "err") => new Writable({ write: (chunk, _encoding, done) => { result[key] += String(chunk); done(); } });
   result.code = await main(args, { cwd, stdin: Readable.from([]), stdout: sink("out"), stderr: sink("err") });
   return result;
+}
+
+/** Answers every question of the interview, and does something else while the third one is open. */
+async function interview(cwd: string, answers: string[], during: () => Promise<void>, ...args: string[]): Promise<Run> {
+  const result: Run = { code: 0, out: "", err: "" };
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  let question = 0;
+  const reply = async () => {
+    if (++question === 3) await during();
+    stdin.write(`${answers[question - 1] ?? ""}\n`);
+  };
+  const stdout = new Writable({
+    write(chunk, _encoding, done) {
+      result.out += String(chunk);
+      if (/: $/.test(String(chunk))) setImmediate(reply);
+      done();
+    }
+  });
+  const stderr = new Writable({ write: (chunk, _encoding, done) => { result.err += String(chunk); done(); } });
+  result.code = await main(args, { cwd, stdin, stdout, stderr });
+  return result;
+}
+
+/** Links one file to another. Windows allows that only in developer mode. */
+async function linkFile(t: TestContext, target: string, path: string): Promise<boolean> {
+  try {
+    await symlink(target, path, "file");
+    return true;
+  } catch {
+    t.skip("this system does not allow file links");
+    return false;
+  }
 }
 
 /** Replaces rename() for a while, to act at an exact moment of a write. */
@@ -90,6 +122,67 @@ test("putting files back does not remove text that was saved in the meantime", (
     assert.deepEqual([await box.read("a.md"), await box.read("b.md")], ["new a and mine", "old b and mine"]);
   }));
 
+test("a second run with the same result leaves the work of the first one alone", () =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    await box.edit(CONTEXT, "## Raw Idea\n\nx", "## Raw Idea\n\nNew idea");
+    const [first, second] = [await Project.open({ cwd: box.cwd }), await Project.open({ cwd: box.cwd })];
+    await first.sync();
+    const synced = await box.read(BRIEF);
+    assert.equal((await second.sync()).backup, null);
+    assert.equal(await box.read(BRIEF), synced);
+
+    // Another run finishes "b" while this one works on "a", and then "c" makes this one stop.
+    const names = ["a", "b", "c"];
+    for (const name of names) await box.write(`${name}.md`, `old ${name}`);
+    const changes = names.map((name) => ({ path: `${name}.md`, content: `new ${name}`, action: "update" as const, expected: `old ${name}` }));
+    await withRename((real) => async (from, to) => {
+      await real(from, to);
+      await box.write("b.md", "new b");
+      await box.write("c.md", "mine");
+    }, () => assert.rejects(applyChanges(box.cwd, changes), { code: "FILE_CHANGED", message: /c\.md/ }));
+    assert.deepEqual(await Promise.all(names.map((name) => box.read(`${name}.md`))), ["old a", "new b", "mine"]);
+  }));
+
+test("an edit of the context during a run is noticed", () =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    for (const work of [(project: Project) => project.sync(), (project: Project) => project.handoff()]) {
+      const project = await Project.open({ cwd: box.cwd });
+      await appendFile(join(box.cwd, CONTEXT), "\n");
+      await assert.rejects(work(project), { code: "FILE_CHANGED", message: /00-project-context\.md/ });
+      assert.deepEqual(await box.list("AGENTS.md"), []);
+    }
+
+    // Also when the documents are already being written.
+    await box.edit(CONTEXT, "## Raw Idea\n\nx", "## Raw Idea\n\nNew idea");
+    const [project, brief] = [await Project.open({ cwd: box.cwd }), await box.read(BRIEF)];
+    await withRename((real) => async (from, to) => {
+      await real(from, to);
+      await box.edit(CONTEXT, /New(er)* idea/, "Newer idea").catch(() => undefined);
+    }, () => assert.rejects(project.sync(), { code: "FILE_CHANGED", message: /00-project-context\.md/ }));
+    assert.equal(await box.read(BRIEF), brief);
+    await box.ok("sync");
+    assert.match(await box.read(BRIEF), /Newer idea/);
+  }));
+
+test("a document can be a link to another one", (t) =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    if (!(await linkFile(t, "03-project-brief.md", join(box.cwd, "docs", "README.md")))) return;
+    await box.edit(CONTEXT, "## Raw Idea\n\nx", "## Raw Idea\n\nNew idea");
+    await box.ok("sync", "--dry-run");
+    await box.ok("sync");
+    assert.match(await box.read(BRIEF), /New idea/);
+    assert.equal(await box.read("docs/README.md"), await box.read(BRIEF));
+    assert.match(await box.ok("sync"), /up to date/);
+
+    await box.write("docs/ai-handoff.md", "mine");
+    await symlink(join("docs", "ai-handoff.md"), join(box.cwd, "AGENTS.md"), "file");
+    await box.ok("handoff", "--force");
+    assert.match(await box.read("AGENTS.md"), /^# AI Handoff/);
+  }));
+
 test("commands in a subfolder use the plan above", () =>
   Sandbox.use(async (box) => {
     await box.ok(...SMALL);
@@ -114,16 +207,20 @@ test("commands in a subfolder use the plan above", () =>
     assert.doesNotMatch((await runIn(below, "pack", "check", "./health")).out, /Using the plan/);
   }));
 
-test("start and init below a plan stop, unless --here asks for a second plan", () =>
+test("a new plan below another needs --here, and plain init completes the one above", () =>
   Sandbox.use(async (box) => {
     await box.ok(...SMALL);
     const below = join(box.cwd, "packages", "app");
     await mkdir(below, { recursive: true });
-    for (const command of [SMALL, ["init"]]) {
+    for (const command of [SMALL, ["init", "--name", "App"], ["init", "--type", "saas"], ["init", "--docs", "docs"]]) {
       const { code, err } = await runIn(below, ...command);
       assert.equal(code, 1);
       assert.ok(err.includes(box.cwd) && err.includes("--here"), err);
     }
+    await rm(join(box.cwd, "docs", "04-prd.md"));
+    const plain = await runIn(below, "init");
+    assert.ok(plain.out.startsWith(`Using the plan in ${box.cwd}\n`), plain.out);
+    assert.match(plain.out, /Created docs\/04-prd\.md/);
     assert.deepEqual(await box.list("packages/app"), []);
     assert.equal((await runIn(below, ...SMALL, "--here")).code, 0);
     assert.equal((await runIn(below, "init")).code, 0);
@@ -180,6 +277,48 @@ test("a dry run gives the same verdict as the real run", () =>
     assert.equal(doctor.nextSteps[0], doctor.syncProblem);
   }));
 
+test("a file in the place of a folder is found before anything is asked or promised", () =>
+  Sandbox.use(async (box) => {
+    await box.write("notes", "mine");
+    for (const extra of [["--dry-run"], []]) {
+      const { code, err } = await box.run(...SMALL, "--docs", "notes/plan", ...extra);
+      assert.equal(code, 1);
+      assert.match(err, /notes.* is a file, but a folder was expected/);
+    }
+    assert.equal((await box.answer(["Demo", "x"], "start", "--docs", "notes/plan")).out, "");
+
+    await box.ok(...SMALL);
+    await box.edit(CONTEXT, "## Raw Idea\n\nx", "## Raw Idea\n\nNew idea");
+    for (const path of [".beforecode", ".beforecode/backups"]) {
+      await box.write(path, "mine");
+      const dry = await box.run("sync", "--dry-run");
+      assert.deepEqual([dry.code, dry.err], [1, (await box.run("sync")).err]);
+      assert.ok(dry.err.includes(`${path} is a file, but a folder was expected`), dry.err);
+      assert.match((await box.json("doctor")).syncProblem, /is a file/);
+      await rm(join(box.cwd, ".beforecode"), { recursive: true });
+    }
+  }));
+
+test("the interview uses files as they are at its end, and never loses the answers", () =>
+  Sandbox.use(async (box) => {
+    const answers = ["Demo", "Bills, shared <b>fairly</b>", "friends, family", "", "saas", "login, reports (daily, weekly)", "", "", "yes", "May"];
+    const failed = await interview(box.cwd, answers, () => box.write("docs", "in the way"), "start");
+    assert.equal(failed.code, 1);
+    assert.match(failed.err, /a folder was expected/);
+    await rm(join(box.cwd, "docs"));
+    await box.write("idea.md", failed.out.slice(failed.out.indexOf("## Project Name")));
+    const { context } = await box.json("start", "--from", "idea.md");
+    const direct = await interview(box.cwd, answers, async () => {}, "start", "--force");
+    assert.equal(direct.code, 0, direct.err);
+    assert.deepEqual((await Project.open({ cwd: box.cwd })).context(), context);
+    assert.deepEqual(context.features, ["login", "reports (daily, weekly)"]);
+
+    const edited = await interview(box.cwd, answers, () => appendFile(join(box.cwd, BRIEF), "typed during the interview\n"), "start", "--force");
+    assert.equal(edited.code, 0, edited.err);
+    const backup = /Old versions saved in (.+)/.exec(edited.out)![1]!;
+    assert.match(await box.read(`${backup}/${BRIEF}`), /typed during the interview/);
+  }));
+
 test("a dry run notices a read-only file", onWindows, () =>
   Sandbox.use(async (box) => {
     await box.ok(...SMALL);
@@ -195,19 +334,67 @@ test("--docs does not leave the real plan behind by accident", () =>
   Sandbox.use(async (box) => {
     await box.ok(...SMALL);
     const settings = await box.read(".beforecoderc.json");
-    for (const command of [["init"], [...SMALL, "--type", "saas"]]) {
+    for (const command of [["init"], ["init", "--force"], [...SMALL, "--type", "saas"]]) {
       const { code, err } = await box.run(...command, "--docs", "dcos");
       assert.equal(code, 1);
-      assert.match(err, /plan .*is in docs[\s\S]*--force/);
+      assert.match(err, /plan .*is in docs[\s\S]*set "docsPath" to "dcos"/);
+      assert.doesNotMatch(err, /--force/);
     }
     assert.equal(await box.read(".beforecoderc.json"), settings);
     assert.deepEqual(await box.list("dcos"), []);
 
     assert.match(await box.ok(...SMALL, "--docs", "plan2", "--force"), /Documentation folder: docs -> plan2/);
-    assert.deepEqual((await box.json("init", "--docs", "docs", "--force")).docsMoved, { from: "plan2", to: "docs" });
+    await rm(join(box.cwd, "plan2"), { recursive: true });
+    assert.deepEqual((await box.json("init", "--docs", "docs")).docsMoved, { from: "plan2", to: "docs" });
     assert.equal((await box.json("init")).docsMoved, null);
-    await rm(join(box.cwd, "docs"), { recursive: true });
-    assert.match(await box.ok("init", "--docs", "plan2"), /Documentation folder: docs -> plan2/);
+  }));
+
+test("a plan that was moved by hand keeps its text", () =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    await box.write("docs/api.md", "# Our API");
+    const move = async (from: string, to: string) => {
+      await mkdir(join(box.cwd, to), { recursive: true });
+      for (const name of (await box.list(from)).filter((item) => item !== "api.md")) await fs.rename(join(box.cwd, from, name), join(box.cwd, to, name));
+      await box.write(`${to}/03-project-brief.md`, "my own words");
+    };
+    await move("docs", "planning");
+    assert.match(await box.ok("init", "--docs", "planning"), /Documentation folder: docs -> planning/);
+    assert.equal(await box.read("planning/03-project-brief.md"), "my own words");
+
+    // The old folder still holds a context, so BeforeCode asks. Doing what it says keeps the text too.
+    await move("planning", "plan3");
+    await box.write("planning/00-project-context.md", await box.read("plan3/00-project-context.md"));
+    const [, key, value] = /set "(\w+)" to "(\w+)"/.exec((await box.run("init", "--docs", "plan3")).err)!;
+    await box.write(".beforecoderc.json", JSON.stringify({ ...JSON.parse(await box.read(".beforecoderc.json")), [key!]: value }));
+    await box.ok("init", "--docs", "plan3");
+    assert.equal(await box.read("plan3/03-project-brief.md"), "my own words");
+  }));
+
+test("another spelling of the same folder is not another folder", () =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    await symlink(join(box.cwd, "docs"), join(box.cwd, "linked"), "junction");
+    const settings = await box.read(".beforecoderc.json");
+    const names = ["linked", ...((await box.list("DOCS")).length ? ["DOCS"] : [])];
+    for (const name of names) assert.match(await box.ok("init", "--docs", name), /Kept \d+ existing files/, name);
+    assert.equal(await box.read(".beforecoderc.json"), settings);
+  }));
+
+test("sync --docs changes only the documents in that folder", () =>
+  Sandbox.use(async (box) => {
+    await box.ok(...SMALL);
+    await box.ok("handoff");
+    await mkdir(join(box.cwd, "packages", "app"), { recursive: true });
+    assert.equal((await runIn(join(box.cwd, "packages", "app"), "start", "--type", "saas", "--idea", "y", "--name", "App", "--here")).code, 0);
+    await rm(join(box.cwd, "packages", "app", ".beforecoderc.json"));
+    await box.edit("packages/app/docs/00-project-context.md", "## Raw Idea\n\ny", "## Raw Idea\n\nNew idea");
+
+    const shared = async () => [await box.read(".beforecoderc.json"), await box.read("AGENTS.md")];
+    const before = await shared();
+    assert.equal((await runIn(join(box.cwd, "packages", "app"), "sync", "--docs", "docs")).code, 0);
+    assert.match(await box.read("packages/app/docs/03-project-brief.md"), /New idea/);
+    assert.deepEqual(await shared(), before);
   }));
 
 test("a short lock is waited out, and a long one is named", onWindows, () =>

@@ -20,7 +20,18 @@ import { isDecided } from "../core/placeholder.js";
 import { closeFence } from "../core/markdown.js";
 import { detectEol } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
-import { CONFIG_FILE, applyChanges, assertReadable, chosenFolder, prepareChanges, readMarkdownFolder, readOptional, type FileChange } from "./files.js";
+import {
+  CONFIG_FILE,
+  applyChanges,
+  assertReadable,
+  chosenFolder,
+  fileChanged,
+  isSameFolder,
+  prepareChanges,
+  readMarkdownFolder,
+  readOptional,
+  type FileChange
+} from "./files.js";
 import { loadRegistry } from "./packs.js";
 
 const AGENTS_FILE = "AGENTS.md";
@@ -59,6 +70,8 @@ export class Project {
   readonly files = new Map<string, string>();
   /** Names on disk that differ only in capital letters from the name BeforeCode uses. */
   private readonly realNames = new Map<string, string>();
+  /** The text of each file when it was last read or written, by path. A write checks it again. */
+  private readonly onDisk = new Map<string, string>();
   private rawConfig: string | null;
   /** The documentation folder in the settings file, whatever --docs says. */
   private savedDocs: string;
@@ -77,6 +90,7 @@ export class Project {
       const reserved = RESERVED.find((item) => item === name.toLowerCase());
       if (reserved && reserved !== name && !files.has(reserved)) this.realNames.set(reserved, name);
       this.files.set(this.realNames.get(reserved ?? "") === name ? reserved! : name, content);
+      this.onDisk.set(`${this.docsPath}/${name}`, content);
     }
     this.requestedType = options.type === undefined ? undefined : registry.type(options.type).name;
     this.requestedName = options.name;
@@ -87,7 +101,8 @@ export class Project {
     const { config, raw } = await loadConfig(options.cwd);
     const packs = [...new Set([...config.packs, ...(options.packs ?? [])])];
     const registry = await loadRegistry(options.cwd, packs);
-    const docsPath = options.docs === undefined ? config.docsPath : chosenFolder(options.cwd, options.docs, "--docs");
+    let docsPath = options.docs === undefined ? config.docsPath : chosenFolder(options.cwd, options.docs, "--docs");
+    if (raw !== null && (await isSameFolder(join(options.cwd, docsPath), join(options.cwd, config.docsPath)))) docsPath = config.docsPath;
     const files = await readMarkdownFolder(join(options.cwd, docsPath));
     return new Project(options, { ...config, packs, docsPath }, raw, registry, config.docsPath, files);
   }
@@ -156,7 +171,7 @@ export class Project {
         "Edit that file and run beforecode sync. To start again, use --force (the old files are backed up first)."
       );
     }
-    await this.assertSameDocs(force);
+    if (!force) await this.assertSameDocs();
     const context = mergeContext(emptyContext(), input);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
     const chosen = this.requestedType ?? context.projectType;
@@ -174,7 +189,7 @@ export class Project {
   /** Adds the documents that are missing for a project type. */
   async init({ force, dryRun }: WriteOptions = {}): Promise<WriteResult> {
     this.assertReadable();
-    await this.assertSameDocs(force);
+    await this.assertSameDocs();
     const context = this.context();
     if (this.hasContext) {
       for (const [flag, wanted, saved] of [["--type", this.requestedType, context.projectType], ["--name", this.requestedName, context.projectName]]) {
@@ -204,7 +219,7 @@ export class Project {
     return plan.save(null, dryRun);
   }
 
-  /** Carries edits of the context file into the other documents. */
+  /** Carries edits of the context file into the other documents. Another --docs folder counts for this run only. */
   async sync({ dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & { report: SyncReport }> {
     if (!this.hasContext) {
       throw new BeforeCodeError("NO_CONTEXT", `There is no ${this.path(CONTEXT_FILE)} to sync from.`, "Run beforecode start first.");
@@ -243,18 +258,19 @@ export class Project {
       if (blocks.length) report.unmanaged.push({ file: this.path(doc.file!), blocks });
     }
     for (const target of await this.handoffTargets(context, audit)) {
-      if (target.current === null) continue;
+      // AGENTS.md and the settings belong to the plan in the saved folder.
+      if (target.current === null || (this.docsMoved && target.path === AGENTS_FILE)) continue;
       const block = findBlocks(target.current).find((item) => item.name === "handoff");
       if (!block || block.body === target.body.trim()) continue;
       if (isEdited(block)) {
         report.kept.push({ file: target.path, blocks: ["handoff"] });
       } else {
-        plan.updatePath(target.path, withEol(replaceBlocks(target.current, new Map([[block, renderBlock("handoff", target.body)]])), detectEol(target.current)), target.current);
+        plan.change(target.path, withEol(replaceBlocks(target.current, new Map([[block, renderBlock("handoff", target.body)]])), detectEol(target.current)), "update");
         report.updated.push({ file: target.path, blocks: ["handoff"] });
       }
     }
 
-    const result = await plan.save({ projectName: context.projectName, projectType: type.name }, dryRun);
+    const result = await plan.save(this.docsMoved ? null : { projectName: context.projectName, projectType: type.name }, dryRun);
     return { ...result, report };
   }
 
@@ -267,14 +283,14 @@ export class Project {
       const block = renderBlock("handoff", target.body);
       const fresh = `# ${target.title}\n\n${block}\n`;
       const existing = target.current === null ? undefined : findBlocks(target.current).find((item) => item.name === "handoff");
-      if (target.current === null) plan.createPath(target.path, fresh);
-      else if (force) plan.replacePath(target.path, fresh, target.current);
+      if (target.current === null) plan.change(target.path, fresh, "create");
+      else if (force) plan.change(target.path, fresh, "replace");
       else if (existing && !isEdited(existing)) {
         if (existing.body !== target.body.trim()) {
-          plan.updatePath(target.path, withEol(replaceBlocks(target.current, new Map([[existing, block]])), detectEol(target.current)), target.current);
+          plan.change(target.path, withEol(replaceBlocks(target.current, new Map([[existing, block]])), detectEol(target.current)), "update");
         }
       } else if (!existing && merge) {
-        plan.updatePath(target.path, withEol(`${closeFence(target.current).trimEnd()}\n\n${block}\n`, detectEol(target.current)), target.current);
+        plan.change(target.path, withEol(`${closeFence(target.current).trimEnd()}\n\n${block}\n`, detectEol(target.current)), "update");
       } else {
         plan.skipped.push(target.path);
         if (existing) edited.push(target.path);
@@ -297,13 +313,20 @@ export class Project {
     for (const name of [CONTEXT_FILE, QUESTIONS_FILE]) assertReadable(this.files.get(name) ?? "", this.path(name));
   }
 
-  /** The settings name one folder. Saving another one would hide the plan that is already there. */
-  private async assertSameDocs(force: boolean | undefined): Promise<void> {
-    if (force || !this.docsMoved || !(await readMarkdownFolder(join(this.cwd, this.savedDocs))).size) return;
+  /**
+   * The settings name one folder. Saving another one would hide the plan that is already there.
+   * When the context is in the new folder only, the plan was moved by hand, and the settings follow.
+   */
+  private async assertSameDocs(): Promise<void> {
+    if (!this.docsMoved) return;
+    const old = [...(await readMarkdownFolder(join(this.cwd, this.savedDocs))).keys()];
+    const hasContext = old.some((name) => name.toLowerCase() === CONTEXT_FILE);
+    const hasDocument = [...this.registry.templates.values()].some((template) => findDocument(template, old));
+    if (!hasContext && (this.hasContext || !hasDocument)) return;
     throw new BeforeCodeError(
       "DOCS_MOVED",
       `The plan of this project is in ${this.savedDocs}, not in ${this.docsPath}.`,
-      `To move it, rename the folder and change "docsPath" in ${CONFIG_FILE}. To leave it behind and use ${this.docsPath} from now on, add --force.`
+      `To use ${this.docsPath} from now on, set "docsPath" to "${this.docsPath}" in ${CONFIG_FILE}. Move the documents there first if you want to keep them.`
     );
   }
 
@@ -323,8 +346,10 @@ export class Project {
       questionsFile: this.realNames.get(QUESTIONS_FILE) ?? QUESTIONS_FILE,
       hasQuestions: this.files.has(QUESTIONS_FILE)
     };
+    const agents = await readOptional(join(this.cwd, AGENTS_FILE));
+    if (agents !== null) this.onDisk.set(AGENTS_FILE, agents);
     return [
-      { path: AGENTS_FILE, title: AGENTS_FILE, body: renderAgents(input), current: await readOptional(join(this.cwd, AGENTS_FILE)) },
+      { path: AGENTS_FILE, title: AGENTS_FILE, body: renderAgents(input), current: agents },
       { path: this.path(HANDOFF_FILE), title: "AI Handoff", body: renderHandoff(input), current: this.files.get(HANDOFF_FILE) ?? null }
     ];
   }
@@ -343,12 +368,27 @@ export class Project {
   saved(files: Map<string, string>, changes: FileChange[], config: Pick<Config, "projectName" | "projectType"> | null): void {
     for (const [name, content] of files) this.files.set(name, content);
     for (const { path, content } of changes) {
+      this.onDisk.set(path, content);
       if (path === CONFIG_FILE) this.rawConfig = content;
       if (path === this.path(HANDOFF_FILE)) this.files.set(HANDOFF_FILE, content);
     }
     if (!config) return;
     this.config = { ...this.config, ...config };
     this.savedDocs = this.docsPath;
+  }
+
+  /** @internal */
+  textOnDisk(path: string): string | undefined {
+    return this.onDisk.get(path);
+  }
+
+  /** @internal The other files are made from these two, so an edit of them must not go unnoticed. */
+  async assertSourcesUnchanged(changes: FileChange[]): Promise<void> {
+    for (const path of [CONTEXT_FILE, QUESTIONS_FILE].map((name) => this.path(name))) {
+      // A file that is written itself gets the same check there.
+      if (changes.some((change) => change.path === path)) continue;
+      if ((await readOptional(join(this.cwd, path))) !== (this.onDisk.get(path) ?? null)) throw fileChanged(path);
+    }
   }
 
   /** @internal */
@@ -392,36 +432,29 @@ class Plan {
       return;
     }
     this.files.set(name, content);
-    if (current === undefined) this.createPath(path, content);
-    else if (current !== content) this.replacePath(path, content, current);
+    if (current === undefined) this.change(path, content, "create");
+    else if (current !== content) this.change(path, content, "replace");
   }
 
   update(name: string, content: string): void {
-    const current = this.files.get(name)!;
     this.files.set(name, content);
-    this.updatePath(this.project.path(name), content, current);
+    this.change(this.project.path(name), content, "update");
   }
 
-  createPath(path: string, content: string): void {
-    this.changes.push({ path, content, action: "create" });
-  }
-
-  updatePath(path: string, content: string, expected: string): void {
-    this.changes.push({ path, content, action: "update", expected });
-  }
-
-  replacePath(path: string, content: string, expected: string): void {
-    this.changes.push({ path, content, action: "replace", expected });
+  change(path: string, content: string, action: FileChange["action"]): void {
+    this.changes.push({ path, content, action, expected: action === "create" ? undefined : this.project.textOnDisk(path) });
   }
 
   async save(config: Pick<Config, "projectName" | "projectType"> | null, dryRun = false): Promise<WriteResult> {
     const changes = [...this.changes, ...(config ? this.project.configChanges(config) : [])];
     const result = { dryRun, changes, skipped: this.skipped, backup: null, docsMoved: config && this.project.docsMoved };
+    const verify = () => this.project.assertSourcesUnchanged(changes);
+    await verify();
     if (dryRun) {
       await prepareChanges(this.project.cwd, changes);
       return result;
     }
-    const { backup } = await applyChanges(this.project.cwd, changes);
+    const { backup } = await applyChanges(this.project.cwd, changes, verify);
     this.project.saved(this.files, changes, config);
     return { ...result, backup };
   }

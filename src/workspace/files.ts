@@ -1,7 +1,7 @@
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { BeforeCodeError } from "../errors.js";
@@ -84,6 +84,12 @@ export function insideProject(cwd: string, path: string, label: string): string 
   return toPosix(relative(resolve(cwd), absolute));
 }
 
+/** Two names can mean one folder: links do that, and capital letters do not count on Windows and macOS. */
+export async function isSameFolder(first: string, second: string): Promise<boolean> {
+  const [one, other] = await Promise.all([first, second].map((path) => stat(path, { bigint: true }).catch(() => null)));
+  return !!one && !!other && one.dev === other.dev && one.ino === other.ino;
+}
+
 /** Folders that belong to other tools, or that Git never sees. */
 const FOREIGN_FOLDERS = [".git", STATE_FOLDER, "node_modules"];
 
@@ -99,11 +105,16 @@ export function chosenFolder(cwd: string, path: string, label: string): string {
 /** Follows links, so a linked folder or file cannot lead a write out of the project. */
 async function assertRealPathInside(cwd: string, path: string): Promise<void> {
   const root = await realpath(cwd);
-  for (let existing = join(cwd, path); ; existing = dirname(existing)) {
+  const target = join(cwd, path);
+  for (let existing = target; ; existing = dirname(existing)) {
     try {
-      if (isInside(root, await realpath(existing))) return;
+      if (isInside(root, await realpath(existing))) {
+        if (existing === target || (await stat(existing)).isDirectory()) return;
+        throw new BeforeCodeError("NOT_A_FOLDER", `${toPosix(relative(cwd, existing))} is a file, but a folder was expected.`, "Rename or move that file, then try again. Nothing was changed.");
+      }
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
+      // Linux and macOS say ENOTDIR for a path below a file, and Windows says ENOENT.
+      if (errorCode(error) !== "ENOENT" && errorCode(error) !== "ENOTDIR") throw error;
       // Nothing is here yet, so look at the folder above. A link to nowhere is different:
       // writing to it would create a file wherever it points.
       if (!(await lstat(existing).catch(() => null))?.isSymbolicLink()) continue;
@@ -116,11 +127,13 @@ interface PreparedChange {
   change: FileChange;
   target: string;
   temporary: string;
+  /** The new bytes. */
+  content: Buffer;
   /** The bytes before this run, or null for a new file. */
   original: Buffer | null;
 }
 
-function fileChanged(path: string): BeforeCodeError {
+export function fileChanged(path: string): BeforeCodeError {
   return new BeforeCodeError("FILE_CHANGED", `${path} changed while BeforeCode was running.`, "Nothing was written. Run the command again to use the new text.");
 }
 
@@ -128,22 +141,29 @@ function writeFailed(path: string, reason: string): BeforeCodeError {
   return new BeforeCodeError("WRITE_FAILED", `Could not write ${path}: ${reason}.`, "All files are as they were before.");
 }
 
-/** Every check that needs no writing. A dry run uses it too, so it promises only what can be done. */
+/**
+ * Every check that needs no writing. A dry run uses it too, so it promises only what can be done.
+ * A file that already holds the new text needs no write, for example when a second run was faster.
+ */
 export async function prepareChanges(cwd: string, changes: FileChange[]): Promise<PreparedChange[]> {
-  const prepared: PreparedChange[] = [];
+  // One file can have two names, when one is a link to the other. It is written once, and the last text counts.
+  const byTarget = new Map<string, PreparedChange>();
   for (const change of changes) {
     insideProject(cwd, change.path, "The target");
     await assertRealPathInside(cwd, change.path);
     const path = join(cwd, change.path);
     const target = await realpath(path).catch(() => path);
+    const content = Buffer.from(change.content);
     let original: Buffer | null = null;
     if (change.action === "create") {
-      if (await lstat(path).catch(() => null)) throw new BeforeCodeError("FILE_EXISTS", `${change.path} already exists. Nothing was changed.`);
+      const exists = await lstat(path).catch(() => null);
+      if (exists && (await holds(target, content))) continue;
+      if (exists) throw new BeforeCodeError("FILE_EXISTS", `${change.path} already exists. Nothing was changed.`);
     } else {
       original = await readFile(target).catch((error: unknown) => {
         throw errorCode(error) === "ENOENT" ? fileChanged(change.path) : error;
       });
-      if (change.expected !== undefined && decodeText(original) !== change.expected) throw fileChanged(change.path);
+      if (change.expected !== undefined && !original.equals(content) && decodeText(original) !== change.expected) throw fileChanged(change.path);
       if (change.action === "update" && !isUtf8(original)) throw notUtf8(change.path);
       // Only Windows refuses to replace a read-only file.
       if (process.platform === "win32") {
@@ -152,10 +172,11 @@ export async function prepareChanges(cwd: string, changes: FileChange[]): Promis
         });
       }
     }
-    prepared.push({ change, target, temporary: `${target}.${randomUUID().slice(0, 8)}.tmp`, original });
+    byTarget.set(target, { change, target, temporary: `${target}.${randomUUID().slice(0, 8)}.tmp`, content, original });
   }
+  const prepared = [...byTarget.values()].filter(({ content, original }) => !original?.equals(content));
   if (prepared.some((item) => item.original !== null)) {
-    for (const path of [BACKUPS, STATE_IGNORE]) await assertRealPathInside(cwd, path);
+    for (const path of [`${BACKUPS}/new`, STATE_IGNORE]) await assertRealPathInside(cwd, path);
   }
   return prepared;
 }
@@ -163,25 +184,25 @@ export async function prepareChanges(cwd: string, changes: FileChange[]): Promis
 /**
  * The only function that writes to a project. It checks everything first, saves the old
  * versions, and then puts the new files in place. When one file fails, all are put back.
+ * `verify` runs last and can still refuse the result by throwing.
  */
-export async function applyChanges(cwd: string, changes: FileChange[]): Promise<ApplyResult> {
+export async function applyChanges(cwd: string, changes: FileChange[], verify?: () => Promise<void>): Promise<ApplyResult> {
   const prepared = await prepareChanges(cwd, changes);
   const backup = await saveBackup(cwd, prepared);
   const done: PreparedChange[] = [];
   let current = "";
   try {
-    for (const { change, target, temporary } of prepared) {
+    for (const { change, target, temporary, content } of prepared) {
       current = change.path;
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(temporary, change.content, { encoding: "utf8", flag: "wx" });
+      await writeFile(temporary, content, { flag: "wx" });
     }
     for (const item of prepared) {
       current = item.change.path;
-      // A new file must not replace one that appeared in the meantime.
-      if (item.original === null) await copyFile(item.temporary, item.target, constants.COPYFILE_EXCL);
-      else await replaceFile(item, item.original);
-      done.push(item);
+      // What another run has written is not ours, so it is never put back.
+      if (await (item.original === null ? createFile(item) : replaceFile(item, item.original))) done.push(item);
     }
+    await verify?.();
   } catch (error) {
     const restored = await putBack(done);
     const known = error instanceof BeforeCodeError ? error : writeFailed(current, errorCode(error) === "EEXIST" ? "the file already exists" : describe(error));
@@ -193,16 +214,34 @@ export async function applyChanges(cwd: string, changes: FileChange[]): Promise<
   return { backup };
 }
 
+async function holds(path: string, content: Buffer): Promise<boolean> {
+  return (await readFile(path).catch(() => null))?.equals(content) ?? false;
+}
+
+/** Never replaces a file that appeared in the meantime. False means that it already says the same. */
+async function createFile({ target, temporary, content }: PreparedChange): Promise<boolean> {
+  try {
+    await copyFile(temporary, target, constants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "EEXIST" && (await holds(target, content))) return false;
+    throw error;
+  }
+}
+
 /**
- * Puts the new version in place, unless somebody saved the file since it was read. Windows
- * refuses this while a virus scanner or an editor has the file open. That is often over in a
- * moment, so it tries again for about a second.
+ * Puts the new version in place, unless somebody saved the file since it was read. False means
+ * that the file already says the same. Windows refuses this while a virus scanner or an editor
+ * has the file open. That is often over in a moment, so it tries again for about a second.
  */
-async function replaceFile({ change, target, temporary }: PreparedChange, original: Buffer): Promise<void> {
+async function replaceFile({ change, target, temporary, content }: PreparedChange, original: Buffer): Promise<boolean> {
   for (let pause = 20; ; pause *= 2) {
     try {
-      if (!(await readFile(target)).equals(original)) throw fileChanged(change.path);
-      return await rename(temporary, target);
+      const current = await readFile(target);
+      if (current.equals(content)) return false;
+      if (!current.equals(original)) throw fileChanged(change.path);
+      await rename(temporary, target);
+      return true;
     } catch (error) {
       if (errorCode(error) === "ENOENT") throw fileChanged(change.path);
       if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
@@ -221,16 +260,18 @@ async function saveBackup(cwd: string, prepared: PreparedChange[]): Promise<stri
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, original!);
   }
-  if ((await readOptional(join(cwd, STATE_IGNORE))) === null) await writeFile(join(cwd, STATE_IGNORE), "backups/\n", { flag: "wx" });
+  await writeFile(join(cwd, STATE_IGNORE), "backups/\n", { flag: "wx" }).catch((error: unknown) => {
+    if (errorCode(error) !== "EEXIST") throw error;
+  });
   return folder;
 }
 
 async function putBack(done: PreparedChange[]): Promise<boolean> {
   let complete = true;
-  for (const { change, target, original } of done) {
+  for (const { target, content, original } of done) {
     try {
       // Text that was saved after our own write is newer than both versions, so it stays.
-      if (!(await readFile(target)).equals(Buffer.from(change.content))) complete = false;
+      if (!(await readFile(target)).equals(content)) complete = false;
       else if (original === null) await rm(target, { force: true });
       else await writeFile(target, original);
     } catch {

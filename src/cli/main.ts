@@ -55,7 +55,7 @@ async function dispatch(argv: string[], io: Io): Promise<CommandOutput> {
 async function projectRoot(command: Command, values: Values, cwd: string): Promise<string> {
   const found = await findProjectRoot(cwd);
   if (found === null || found === resolve(cwd) || values.here) return cwd;
-  if (command.plan !== "new") return found;
+  if (command.plan !== "new" && !command.newPlanOptions?.some((name) => values[name] !== undefined)) return found;
   throw new BeforeCodeError("PLAN_ABOVE", `There is already a plan in ${found}.`, `Run beforecode ${command.name} there, or add --here to make a separate plan in this folder.`);
 }
 

@@ -42,6 +42,8 @@ export interface Command {
   examples: string[];
   /** "new" makes a plan in this folder and "none" needs no plan. All others use the nearest plan, here or above. */
   plan?: "new" | "none";
+  /** Options that describe a new plan. With one of them, the command never uses the plan above. */
+  newPlanOptions?: string[];
   run(input: CommandInput): Promise<CommandOutput>;
 }
 
