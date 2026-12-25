@@ -19,17 +19,17 @@ export function renderSkill(contextPath: string): string {
 ## The loop
 
 1. Run \`npx beforecode doctor\` to see whether the plan is ready.
-2. Run \`npx beforecode next\` to get the one next thing. Before the plan is ready, this is a gap in the plan. After that, it is a task with its requirement, acceptance criteria, tests and project commands.
+2. Run \`npx beforecode next\` to get the one next thing. While the plan has a gap, it is that gap. After that, it is a task with its requirement, acceptance criteria, tests and project commands.
 3. Do only that one thing.
    - A gap: ask the person, write their answer where \`next\` says, and run \`npx beforecode sync\`.
    - A task: build it, and nothing that is not in v1.
-4. For a task, run the project commands and check every acceptance criterion and linked test.
+4. For a task, run the project commands and check every acceptance criterion and linked test. If the plan has no commands, ask how to run the project and write the commands below Commands in \`${contextPath}\`.
 5. If all of it passed, run \`npx beforecode done <task-id>\` with the id of the task.
 6. Say what changed, how you checked it and what is left. Then go back to step 2.
 
 Add \`--json\` to read the result as data. In \`next --json\`, \`kind\` is one of these:
 
-- \`plan\`: decide or write something first.
+- \`plan\`: decide, write or sync something first.
 - \`task\`: build it.
 - \`write-task\`: a requirement has no task yet. Suggest one and ask.
 - \`blocked\`: no task can start. Say why and ask.
@@ -38,7 +38,7 @@ Add \`--json\` to read the result as data. In \`next --json\`, \`kind\` is one o
 ## Rules
 
 - TBD means that nobody has decided it. Never fill it with a guess. Ask.
-- When the scope changes, edit \`${contextPath}\` and run \`npx beforecode sync\`. Do not edit the text between two \`beforecode\` markers.
+- When the scope changes, edit \`${contextPath}\` and run \`npx beforecode sync\`. Do not edit the text between two \`beforecode\` markers. The one exception is the requirements table: its Priority and Acceptance Criteria cells are yours to fill in.
 - When two documents contradict each other, stop and ask which one is right.
 - Never run \`done\` for work that you did not check. If a check failed or could not run, say so and leave the task open.
 - Use \`npx beforecode next --task\` before the plan is ready only when the person wants to start anyway.

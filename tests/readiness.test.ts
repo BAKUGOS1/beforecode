@@ -33,7 +33,7 @@ test("a feature that left the context is a problem until its row is settled", ()
     await box.ok("sync");
     const doctor = await box.json("doctor");
     assert.deepEqual([doctor.score, doctor.ready, kinds(doctor.problems)], [100, false, ["removed-feature"]]);
-    assert.match(doctor.nextSteps[0], /FR-003 "Cancel a booking" is still Must.*Delete FR-003 in docs\/04-prd\.md, or set its priority to Won't/);
+    assert.match(doctor.nextSteps[0], /FR-003 "Cancel a booking" is still Must.*Set the priority of FR-003 to Won't in docs\/04-prd\.md, or delete the row if no task or test names it/);
     const out = await box.ok("doctor");
     assert.match(out, /Not ready yet: FR-003 "Cancel a booking" is still Must/);
     assert.doesNotMatch(out, /Please review/, "one conflict is named once");

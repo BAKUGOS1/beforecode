@@ -3,7 +3,7 @@ import { isDividerRow, scanLines, splitRow, stripComments } from "./markdown.js"
 import { isMarkedDone } from "./next.js";
 import { some } from "./problems.js";
 import { closest, joinRaw, splitRaw } from "./text.js";
-import { idKey, readTables, tableColumns, type Trace, type TracedTask } from "./trace.js";
+import { idKey, readTables, tableColumns, tasksWithId, type Trace, type TracedTask } from "./trace.js";
 
 const STATUS = "Done";
 const COMMENT = /<!--.*?-->/g;
@@ -23,7 +23,7 @@ export function markDone(trace: Trace, files: ReadonlyMap<string, string>, ids: 
 }
 
 function findTask({ tasks, requirements }: Trace, files: ReadonlyMap<string, string>, key: string, typed: string, path: (name: string) => string): TracedTask {
-  const [task, ...others] = tasks.filter((item) => idKey(item.id) === key);
+  const [task, ...others] = tasksWithId(tasks, key);
   if (!task) {
     const known = tasks.map((item) => item.id);
     const requirement = requirements.find((item) => idKey(item.id) === key);

@@ -2,7 +2,7 @@ import { some } from "../../core/problems.js";
 import { isUnknown, plainLine } from "../../core/placeholder.js";
 import { plural, squash } from "../../core/text.js";
 import type { NextStep, PlanStep, TaskStep, VerifyStep } from "../../core/next.js";
-import type { TracedRequirement } from "../../core/trace.js";
+import type { TracedRequirement, TracedTest } from "../../core/trace.js";
 import { flag, type Command } from "../command.js";
 import { OPTIONS, driftLines, openProject, previewSync, verdict } from "../shared.js";
 
@@ -63,7 +63,7 @@ function taskLines({ task, message, how, requirements, tests, commands, question
     `Where: ${task.file}, line ${task.line}${isUnknown(status) ? "" : `, status ${status}`}`,
     ...(isUnknown(task.doneWhen) ? [] : [`Done when: ${squash(task.doneWhen)}`]),
     ...requirements.flatMap((row) => ["", ...requirementLines(row)]),
-    ...list("Tests that must pass:", tests.map(({ id, text }) => `${id}: ${squash(text)}`)),
+    ...testLines("Tests that must pass", tests),
     ...list("Project commands:", commands),
     ...list("Not decided yet, so ask before you build what depends on it:", questions),
     ...list("Remember:", reminders),
@@ -81,11 +81,16 @@ function verifyLines({ message, how, tests, commands, manual, requirements, remi
     `Next: ${message}, so check the result`,
     how,
     ...list("Project commands:", commands),
-    ...list("Tests in the plan:", tests.map(({ id, text }) => `${id}: ${squash(text)}`)),
+    ...testLines("Tests in the plan", tests),
     ...(manual ? ["", `By hand: ${manual}`] : []),
     ...(requirements.length ? ["", `Requirements in v1: ${some(requirements.map((row) => row.id || squash(row.text)), MOST)}`] : []),
     ...list("Still open:", reminders)
   ];
+}
+
+/** All tests are in one document, so the title names it once. */
+function testLines(title: string, tests: TracedTest[]): string[] {
+  return list(`${title} (${tests[0]?.file}):`, tests.map(({ id, text, expected }) => `${id}: ${squash(text)}${expected ? `${/[.!?]$/.test(text) ? "" : "."} Expected: ${squash(expected)}` : ""}`));
 }
 
 function list(title: string, items: string[]): string[] {

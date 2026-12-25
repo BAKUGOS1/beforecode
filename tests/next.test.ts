@@ -43,10 +43,12 @@ test("a gap in the context comes before the questions, with its place and a hint
     assert.equal((await box.read(CONTEXT)).split("\n")[step.line - 1], "TBD");
   }));
 
-test("a contradiction comes first, in the words of the audit", () =>
+test("after sync, a contradiction comes first, in the words of the audit", () =>
   Sandbox.use(async (box) => {
     await start(box, "--features", "Book a slot, Cancel a booking");
     await box.edit(CONTEXT, "- Cancel a booking\n", "");
+    assert.equal((await box.json("next")).reason, "sync");
+    await box.ok("sync");
     const [problem] = (await box.json("doctor")).problems;
     const step = await box.json("next");
     assert.deepEqual([step.reason, step.message, step.how, step.file], ["contradiction", problem.message, problem.fix, problem.file]);
@@ -141,7 +143,7 @@ test("a ready plan gives the first task that can start, with all that belongs to
     await readyPlan(box, "| BP-001 | Calendar | FR-001 | None | Done |", "| BP-002 | Cancel button | FR-002 | BP-003 | TODO |", "| BP-003 | Booking form | FR-001 | bp-1 | In progress |");
     const out = await box.ok("next");
     assert.match(out, /^1 of 3 tasks marked done\.\n\nNext task: BP-003: Booking form\nWhere: docs\/05-build-plan\.md, line \d+, status In progress\n\nFR-001 \(Must\): Book a slot\n {2}Done when: decided and written down\n/);
-    assert.match(out, /\nTests that must pass:\n {2}- TC-001: Book twice\n\nProject commands:\n {2}- `npm test`\n/);
+    assert.match(out, /\nTests that must pass \(docs\/06-qa-test-plan\.md\):\n {2}- TC-001: Book twice\. Expected: Refused\n\nProject commands:\n {2}- `npm test`\n/);
     assert.doesNotMatch(out, /FR-002|TC-002|Not ready/);
     assert.match(out, /Then run beforecode done BP-003\.\n$/);
     const step = await box.json("next");
@@ -157,7 +159,7 @@ test("--task gives a task before the plan is ready, with the open questions as a
     const out = await box.ok("next", "--task");
     assert.match(out, /Next task: BP-001: Calendar\n/);
     assert.match(out, /Not decided yet, so ask before you build what depends on it:\n {2}- What user or business problem/);
-    assert.match(out, /Nobody has written how to check FR-001\. Ask before you build it\./);
+    assert.match(out, /Nobody has written how to check FR-001\. Ask, then write it in the Acceptance Criteria column in docs\/04-prd\.md\./);
     assert.match(out, /No task names FR-002\. Put the id in the Requirement column of a task/);
     assert.match(out, /\nNot ready yet: /);
   }));
@@ -223,8 +225,8 @@ test("a task for something that is not in v1 is left out", () =>
 
 test("only a clear word means done", () => {
   const isDone = (status: string) => isMarkedDone({ status });
-  for (const status of ["Done", "done.", "**DONE**", "✅", "✅ Done", "[x]", "Completed", "Done (PR 12)", "Done, 12 Dec", "Finished on Monday"]) assert.ok(isDone(status), status);
-  for (const status of ["", "TBD", "TODO", "Not done", "Done?", "[ ] Done", "Almost done", "Done, except the login page", "Done by Friday", "In progress", "Doneish", "नहीं done"]) assert.ok(!isDone(status), status);
+  for (const status of ["Done", "done.", "**DONE**", "✅", "✅ Done", "[x]", "Completed", "Done (PR 12)", "Done, 12 Dec", "Finished on Monday", "Done 12 Dec 2026", "Done, Dec 3rd", "Done 2026-12-12", "Done: v1.2", "Done #12", "Done 100%", "Merged", "Verified", "Merged in [PR 12](https://example.com/pull/12)", "Done and deployed", "Done (commit 3f2864e)", "🎉 Done!"]) assert.ok(isDone(status), status);
+  for (const status of ["", "TBD", "TODO", "Not done", "Done?", "[ ] Done", "Almost done", "Done, except the login page", "Done by Friday", "In progress", "Doneish", "नहीं done", "Done (tests failing)", "Done, tests fail", "Done 50%", "Done: 50%", "Done 3/5", "Done - needs review", "Done - reopen", "Done (wip)", "~~Done~~", "Done ❌", "100%", "12 Dec", "PR 12", "- [ ] Done"]) assert.ok(!isDone(status), status);
 });
 
 test("a long plan is chosen from quickly", () => {

@@ -43,6 +43,12 @@ test("every command in the skill exists and works with npx", () => {
   }
 });
 
+test("the skill allows the two cells that only a person can fill in, and asks for missing commands", () => {
+  const text = renderSkill("docs/00-project-context.md");
+  assert.match(text, /The one exception is the requirements table: its Priority and Acceptance Criteria cells are yours to fill in\./);
+  assert.match(text, /If the plan has no commands, ask how to run the project and write the commands below Commands in `docs\/00-project-context\.md`\./);
+});
+
 test("a later run updates an old skill and leaves an edited one alone", () =>
   Sandbox.use(async (box) => {
     await start(box);

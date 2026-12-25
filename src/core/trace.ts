@@ -17,6 +17,8 @@ export interface TracedTask {
   text: string;
   requirements: string[];
   dependsOn: string[];
+  /** The parts of the "Depends on" cell that name no task, such as "TBD" and "T-9". */
+  unclearNeeds: string[];
   status: string;
   /** Empty when the table has no such column. */
   doneWhen: string;
@@ -28,6 +30,8 @@ export interface TracedTask {
 export interface TracedTest {
   id: string;
   text: string;
+  /** Empty when the table has no such column. */
+  expected: string;
   requirements: string[];
   file: string;
   line: number;
@@ -116,6 +120,26 @@ function idsBetween(first: string, last: string, known: Map<string, string>): st
   return Array.from({ length: Math.max(0, high - low - 1) }, (_, index) => `${prefix}-${low + index + 1}`).filter((key) => known.has(key));
 }
 
+/** "None yet" and an empty cell say that a task waits for nothing. */
+const NO_NEED = /^(?:(?:none|nothing|n\/?a|not (?:applicable|needed))(?![\p{L}\p{N}]).*|no|nil|[-–—.\s]*)$/iu;
+
+/** The tasks that a "Depends on" cell names. What names no task is kept, because a lost word could be a task that has to come first. */
+function readNeeds(cell: string, known: Map<string, string>, tasks: Map<string, string>): Pick<TracedTask, "dependsOn" | "unclearNeeds"> {
+  const needs = new Set<string>();
+  const unclear: string[] = [];
+  for (const part of plainId(cell).split(/[,;&+]|(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])|<br\s?\/?>/iu).map((item) => item.trim())) {
+    // Only here can an id such as "1" or "Login" be told from other words.
+    const whole = tasks.get(idKey(part)) ?? tasks.get(idKey(part.replace(/^(?:task\s)?#?/i, "")));
+    const ids = whole === undefined ? [...idsIn(part, known).values()] : [whole];
+    if (!ids.length && NO_NEED.test(part)) continue;
+    // An unknown BP id is a problem of its own, and the task waits for it.
+    const found = ids.filter((id) => tasks.has(idKey(id)) || /^BP-\d+$/.test(id));
+    for (const id of found) needs.add(id);
+    if (!found.length || found.length < ids.length) unclear.push(part);
+  }
+  return { dependsOn: [...needs], unclearNeeds: unclear };
+}
+
 export interface Row {
   id: string;
   text: string;
@@ -125,6 +149,7 @@ export interface Row {
   dependsOn: string;
   status: string;
   doneWhen: string;
+  expected: string;
   line: number;
 }
 
@@ -150,7 +175,8 @@ export function tableColumns(header: string[]) {
     text: text === -1 ? keys.findIndex((_, column) => column !== id && column !== requirement) : text,
     depends: find(/^(?:depends on|dependenc(?:y|ies)|blocked by)$/),
     status: find(/^status$/),
-    doneWhen: find(/^(?:done when|acceptance criteria)$/)
+    doneWhen: find(/^(?:done when|acceptance criteria)$/),
+    expected: find(/^expected(?: results?| outcomes?| behaviou?r)?$/)
   };
 }
 
@@ -161,7 +187,7 @@ export function readTables(markdown: string, kind: Table["kind"], file: string):
   lines.forEach((line, index) => {
     const header = isDividerRow(line) ? splitRow(lines[index - 1] ?? "") : null;
     if (!header) return;
-    const { id, requirement, task, text, depends, status, doneWhen } = tableColumns(header);
+    const { id, requirement, task, text, depends, status, doneWhen, expected } = tableColumns(header);
     if (id === -1) return;
 
     const rows: Row[] = [];
@@ -177,6 +203,7 @@ export function readTables(markdown: string, kind: Table["kind"], file: string):
         dependsOn: cell(depends),
         status: cell(status),
         doneWhen: cell(doneWhen),
+        expected: cell(expected),
         line: at + 1
       });
     }
@@ -222,7 +249,7 @@ export function traceProject(documents: { template: string; file: string }[], fi
     });
   }
 
-  const taskKeys = new Set(tables.filter((table) => table.kind === "task").flatMap((table) => table.rows.map((row) => idKey(row.id))));
+  const taskIds = new Map(tables.filter((table) => table.kind === "task").flatMap((table) => table.rows.map((row) => [idKey(row.id), row.id])));
   const byKey = groupBy(requirements.filter((item) => item.id), (item) => idKey(item.id));
   const trace: Trace = { requirements, undecided, tests: [], tasks: [], unknownRefs: [], testsTraceable: isTraceable(tables, "test"), tasksTraceable: isTraceable(tables, "task") };
   const checkRefs = (from: string, cells: string[], file: string, line: number) => {
@@ -244,11 +271,8 @@ export function traceProject(documents: { template: string; file: string }[], fi
         if (!names.includes(id)) names.push(id);
       }
       const item = { id, text, requirements: linked.map((requirement) => requirement.id) };
-      if (kind === "test") trace.tests.push({ ...item, file, line });
-      else {
-        const dependsOn = [...idsIn(row.dependsOn, known)].filter(([key, name]) => taskKeys.has(key) || /^BP-\d+$/.test(name)).map(([, name]) => name);
-        trace.tasks.push({ ...item, dependsOn, status: row.status, doneWhen: row.doneWhen, file, line });
-      }
+      if (kind === "test") trace.tests.push({ ...item, expected: row.expected, file, line });
+      else trace.tasks.push({ ...item, ...readNeeds(row.dependsOn, known, taskIds), status: row.status, doneWhen: row.doneWhen, file, line });
     }
   }
   return trace;
@@ -262,6 +286,11 @@ function isTraceable(tables: Table[], kind: Table["kind"]): boolean {
 /** "ai-handoff.md" and "09-ai-coding-handoff.md" */
 export function isHandoffFile(name: string): boolean {
   return /handoff\.md$/i.test(name);
+}
+
+/** All tasks with this id. More than one means that nobody can tell which is meant. */
+export function tasksWithId(tasks: TracedTask[], id: string): TracedTask[] {
+  return tasks.filter((task) => idKey(task.id) === idKey(id));
 }
 
 /** Finds the rows that a "Depends on" cell means. Two plans can both start at BP-001, so the own file comes first. */
