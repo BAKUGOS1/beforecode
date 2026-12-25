@@ -110,13 +110,17 @@ export function missingBlocks(template: string, document: string): string[] {
   return [...new Set(missing)].filter((name) => !found.has(name) && !NEWER.test(name));
 }
 
-/** Brings the managed blocks of one document up to date and touches nothing else. */
-export function syncDocument(markdown: string, context: ProjectContext, answers: Answers = new Map()): SyncResult {
+/**
+ * Brings the managed blocks of one document up to date and touches nothing else.
+ * `lastId` is the highest requirement number that any document names. A new row gets a higher one,
+ * so a task for a deleted FR-003 can never count as the task for a new feature.
+ */
+export function syncDocument(markdown: string, context: ProjectContext, answers: Answers = new Map(), lastId = 0): SyncResult {
   const result: SyncResult = { content: markdown, updated: [], kept: [], notes: [], conflicts: [] };
   const replacements = new Map<Block, string>();
   for (const block of findBlocks(markdown)) {
     if (block.name === TABLE) {
-      const merged = mergeTable(block, context.features.filter(isDecided), context.outOfScope);
+      const merged = mergeTable(block, context.features.filter(isDecided), context.outOfScope, lastId);
       if (merged.text) {
         replacements.set(block, merged.text);
         result.updated.push(block.name);
@@ -191,7 +195,7 @@ interface MergedTable {
  * The requirements table is shared: BeforeCode adds rows, the person fills them in.
  * The marker remembers which features already have a row, so a reworded row is not added twice.
  */
-function mergeTable(block: Block, features: string[], outOfScope: string[]): MergedTable {
+function mergeTable(block: Block, features: string[], outOfScope: string[], lastId: number): MergedTable {
   const lines = block.body.split("\n");
   const { header, head, divider, columns, rows } = readTable(lines);
   const written = new Map(rows.filter((item) => item.text).map((item) => [featureStamp(item.text), item]));
@@ -219,7 +223,7 @@ function mergeTable(block: Block, features: string[], outOfScope: string[]): Mer
 
   // The untouched first row makes room for a real feature. A row with any own text stays.
   const kept = lines.filter((_, index) => !fresh.length || !untouched.has(index));
-  const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), 0);
+  const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), isCleared ? 0 : lastId);
   const added = fresh.map((feature, index) => ({ id: requirementId(highest + index + 1), feature }));
 
   const asConflict = ({ id, text, priority }: (typeof rows)[number]): RequirementConflict => ({ feature: text, id, priority });

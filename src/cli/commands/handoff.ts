@@ -34,7 +34,7 @@ export const handoff: Command = {
           : `Kept ${path}: it has your own text. Use --merge to add the ${part} at the end, or --force to replace the file.`
       );
     }
-    if (!lines.length) lines.push("The handoff is already up to date.");
+    if (!result.changes.length && !result.skipped.length) lines.unshift("The handoff is already up to date.");
     const audit = project.audit();
     if (!audit.ready) lines.push("", `The plan is ${audit.score}% complete. ${verdict(project, audit)}`);
     const claudeHint = await project.claudeHint();

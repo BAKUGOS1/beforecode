@@ -298,7 +298,7 @@ function mergeLists(first: string[], second: string[]): string[] {
 function assign(context: ProjectContext, field: Field, lines: Line[], read: (text: string) => string = (text) => text): Leftover[] {
   if (!field.list) {
     const text = read(linesToText(lines));
-    if (!isUnknown(text)) context[field.key as TextField] = field.key === "idea" || field.key === "problem" ? text : squash(text);
+    if (!isUnknown(text)) context[field.key as TextField] = field.key === "projectName" || field.key === "projectType" ? squash(text) : text;
     return [];
   }
   const key = field.key as ListField;

@@ -125,7 +125,7 @@ function readingOrder(input: HandoffInput): string {
   const documents = input.audit.documents.filter((doc) => doc.file);
   const files = [
     ...(input.hasContext ? [`${path(input.contextFile)}: the source of truth`] : []),
-    ...(input.hasQuestions ? [`${path(input.questionsFile)}: what is still undecided`] : []),
+    ...(input.hasQuestions ? [`${path(input.questionsFile)}: open questions and answers`] : []),
     ...documents.filter((doc) => !doc.untouched).map((doc) => `${path(doc.file!)}: ${doc.title}`)
   ];
   const empty = documents.filter((doc) => doc.untouched).map((doc) => path(doc.file!));

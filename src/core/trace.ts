@@ -68,6 +68,13 @@ const RANGE = /^\s*(?:to|through|until|-|–|—|\.{2,3})\s*$/i;
 /** The ids that the templates hand out. "JIRA-7" belongs to another tool, and "BP120" may be a blood pressure. */
 const OURS = /^(?:FR|TC|BP)-\d+$/i;
 
+/** The highest number of an FR id that any document names, also when its row is gone. */
+export function lastRequirement(files: Map<string, string>): number {
+  let last = 0;
+  for (const content of files.values()) for (const [, number] of content.matchAll(/\bFR-(\d{1,6})\b/gi)) last = Math.max(last, Number(number));
+  return last;
+}
+
 /** "FR-1", "fr-001" and "FR1" are the same id. */
 export function idKey(id: string): string {
   return plainId(id).toUpperCase().replace(/-?(?<!\d)(\d+(?:\.\d+){0,3}[A-Z]?)$/, (_, number: string) => `-${number.replace(/^0+(?=\d)/, "")}`);

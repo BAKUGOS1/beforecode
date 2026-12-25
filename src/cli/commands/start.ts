@@ -65,9 +65,9 @@ export const start: Command = {
       lines.push(
         "",
         "Next steps:",
-        `1. Fill the gaps in ${project.path(CONTEXT_FILE)}, then run beforecode sync`,
+        `1. ${contextGaps(result.context).length ? "Fill the gaps in" : "Check"} ${project.path(CONTEXT_FILE)}, then run beforecode sync`,
         `2. Answer ${project.path(QUESTIONS_FILE)}`,
-        "3. Run beforecode doctor to see what is left",
+        "3. Run beforecode next to go on one step at a time, or beforecode doctor to see all that is left",
         "4. Run beforecode handoff before an AI agent starts coding"
       );
     }

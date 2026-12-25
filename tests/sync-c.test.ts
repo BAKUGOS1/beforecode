@@ -375,3 +375,15 @@ test("requirements are read from any layout of the table", () => {
   assert.deepEqual(readRequirements("# PRD\n\n```\n| ID | Feature |\n|---|---|\n| 1 | x |\n```\n"), []);
   assert.deepEqual(readRequirements(table()), []);
 });
+
+test("a new feature never takes the number of a deleted requirement that a task still names", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--features", "Login, Export");
+    await box.edit("docs/05-build-plan.md", "| BP-001 | TBD | TBD |", "| BP-001 | Build the export | FR-002 |");
+    await box.edit(CONTEXT, "- Export\n", "");
+    await box.edit(PRD, "| FR-002 | Export | Must | TBD |\n", "");
+    await box.ok("sync");
+    await box.edit(CONTEXT, "- Login", "- Login\n- Reminders");
+    await box.ok("sync");
+    assert.match(await box.read(PRD), /\| FR-003 \| Reminders \|/);
+  }));

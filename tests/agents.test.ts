@@ -111,3 +111,18 @@ test("a CLAUDE.md that hides AGENTS.md is named, and never changed", () =>
     await box.write(".claude/CLAUDE.md", "Read @../AGENTS.md first.\n");
     assert.equal((await box.json("doctor")).claudeHint, null);
   }));
+
+test("a list about how AI agents work stays a list", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--ai", "One task at a time.");
+    await box.edit(CONTEXT, "One task at a time.", "One task at a time.\n\n- No production data\n- Ask before a new dependency");
+    assert.match(await agentsOf(box), /### How AI agents work here\n\nOne task at a time\.\n\n- No production data\n- Ask before a new dependency\n/);
+  }));
+
+test("a dry run says when the handoff is already up to date", () =>
+  Sandbox.use(async (box) => {
+    await start(box);
+    assert.doesNotMatch(await box.ok("handoff", "--dry-run"), /already up to date/);
+    await box.ok("handoff");
+    assert.match(await box.ok("handoff", "--dry-run"), /^The handoff is already up to date\.\nDry run: nothing was written\./);
+  }));

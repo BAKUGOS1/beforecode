@@ -1,6 +1,6 @@
 # AGENTS.md
 
-<!-- beforecode:handoff b657b458 -->
+<!-- beforecode:handoff a665e75f -->
 ## Project plan
 
 **Project:** SaaS CRM Pro (CRM or operations system)
@@ -126,7 +126,7 @@ None recorded.
 ### Read before you change code
 
 1. `docs/00-project-context.md`: the source of truth
-2. `docs/01-open-questions.md`: what is still undecided
+2. `docs/01-open-questions.md`: open questions and answers
 3. `docs/03-business-requirements.md`: Business Requirements
 4. `docs/04-research-report.md`: Research Report
 5. `docs/05-prd.md`: Product Requirements
@@ -145,5 +145,6 @@ None recorded.
 - TBD means undecided. Do not invent the answer.
 - If two documents disagree, stop and report it.
 - Ask before deleting data, deploying, changing permissions or adding an outside service.
+- Run `npx beforecode next` to get the next task. Run `npx beforecode done <task-id>` only after you have checked the work.
 - When you finish, say what changed, how you checked it, and what is left.
 <!-- /beforecode:handoff -->

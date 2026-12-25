@@ -23,7 +23,7 @@ import type { Registry, TemplateSpec } from "../core/pack.js";
 import { QUESTIONS_FILE, addQuestions, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers, type TypeQuestion } from "../core/questions.js";
 import { SKILL_BLOCK, SKILL_FILES, renderSkill, skillFile } from "../core/skill.js";
 import { addSections, missingBlocks, renderTemplate, syncDocument, templateBlocks } from "../core/template.js";
-import { isHandoffFile, type TracedTask } from "../core/trace.js";
+import { isHandoffFile, lastRequirement, type TracedTask } from "../core/trace.js";
 import { isDecided } from "../core/placeholder.js";
 import { squash, words } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -331,6 +331,7 @@ export class Project {
     for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
     const written = plan.answers;
+    const lastId = lastRequirement(this.files);
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
@@ -340,7 +341,7 @@ export class Project {
         if (settled.content !== content) plan.update(name, settled.content);
         continue;
       }
-      const result = syncDocument(content, context, written);
+      const result = syncDocument(content, context, written, lastId);
       if (result.updated.length) {
         plan.update(name, result.content);
         report.updated.push({ file: this.path(name), blocks: result.updated });

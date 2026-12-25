@@ -1,6 +1,6 @@
 # AI Handoff
 
-<!-- beforecode:handoff 7a2990e8 -->
+<!-- beforecode:handoff 26787fa2 -->
 **Project:** SaaS CRM Pro (CRM or operations system)
 
 **Plan complete:** 100% when this was written. Run `npx beforecode doctor` for the current state.
@@ -16,7 +16,7 @@ None recorded.
 ## Reading order
 
 1. `docs/00-project-context.md`: the source of truth
-2. `docs/01-open-questions.md`: what is still undecided
+2. `docs/01-open-questions.md`: open questions and answers
 3. `docs/03-business-requirements.md`: Business Requirements
 4. `docs/04-research-report.md`: Research Report
 5. `docs/05-prd.md`: Product Requirements
