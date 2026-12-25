@@ -3,7 +3,7 @@ import { BeforeCodeError } from "../errors.js";
 import { READY_SCORE, type ProjectAudit, type SectionStatus } from "../core/audit.js";
 import { some } from "../core/problems.js";
 import { plural } from "../core/text.js";
-import { Project, type SyncReport, type WriteResult } from "../workspace/project.js";
+import { Project, type SyncPreview, type WriteResult } from "../workspace/project.js";
 import { many, text, type CommandInput, type OptionSpec, type Values } from "./command.js";
 
 export const OPTIONS = {
@@ -89,27 +89,6 @@ export function verdict(project: Project, audit: ProjectAudit): string {
   return `Not ready yet: ${reasons.join(", ")}.`;
 }
 
-export interface SyncPreview extends Pick<SyncReport, "unmanaged" | "moved" | "kept" | "notes"> {
-  /** The files that sync would change. */
-  outdated: string[];
-  /** Why sync cannot run, otherwise null. */
-  syncProblem: string | null;
-}
-
-/** What sync would do now. check, score and doctor all ask here, so they agree. */
-export async function previewSync(project: Project): Promise<SyncPreview> {
-  const nothing: SyncPreview = { outdated: [], unmanaged: [], moved: [], kept: [], notes: [], syncProblem: null };
-  if (!project.hasContext || project.unknownType) return nothing;
-  try {
-    const { changes, report } = await project.sync({ dryRun: true });
-    const { unmanaged, moved, kept, notes } = report;
-    return { outdated: changes.map((change) => change.path), unmanaged, moved, kept, notes, syncProblem: null };
-  } catch (error) {
-    // These commands change nothing, so what would stop sync is one more thing to fix.
-    if (!(error instanceof BeforeCodeError)) throw error;
-    return { ...nothing, syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
-  }
-}
 
 /** One line for check and score, which only name what doctor explains. */
 export function driftLines({ outdated, syncProblem }: SyncPreview): string[] {

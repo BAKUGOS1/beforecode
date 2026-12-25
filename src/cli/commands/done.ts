@@ -2,7 +2,7 @@ import { BeforeCodeError } from "../../errors.js";
 import { squash } from "../../core/text.js";
 import type { NextStep } from "../../core/next.js";
 import { flag, type Command } from "../command.js";
-import { OPTIONS, driftLines, openProject, previewSync, typedName, writeData, writeReport } from "../shared.js";
+import { OPTIONS, driftLines, openProject, typedName, writeData, writeReport } from "../shared.js";
 
 export const done: Command = {
   name: "done",
@@ -17,15 +17,16 @@ export const done: Command = {
     // "BP-001, BP-002" is a list too.
     const ids = input.positionals.flatMap((typed) => typed.split(",")).map((id) => id.trim()).filter(Boolean);
     const result = await typedName(() => project.done(ids, { dryRun: flag(input.values, "dry-run") }));
-    const { tasks, next, dryRun } = result;
+    const { tasks, replaced, next, dryRun } = result;
     const text = [
       ...tasks.map((task) => `${dryRun ? "Would mark" : "Marked"} ${task.id} done: ${squash(task.text)}`),
+      ...replaced.map(({ id, status }) => `The status of ${id} was: "${squash(status)}"`),
       ...writeReport(result),
       "",
       nextLine(next, project.audit().ready ? "beforecode next" : "beforecode next --task")
     ];
-    const outdated = dryRun ? [] : driftLines(await previewSync(project));
-    return { text: [...text, ...outdated], data: { ...writeData(result), done: tasks.map((task) => task.id), next } };
+    const outdated = dryRun ? [] : driftLines(await project.previewSync());
+    return { text: [...text, ...outdated], data: { ...writeData(result), done: tasks.map((task) => task.id), replaced, next } };
   }
 };
 

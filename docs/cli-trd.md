@@ -35,7 +35,7 @@ The main modules in `src/core/`:
 ## Rules that keep it honest
 
 - Readiness is decided in one place, `auditProject()` in `src/core/audit.ts`. `next` only chooses from what it found and adds no rule of its own.
-- Whether a file is out of date is asked in one place, `previewSync()` in `src/cli/shared.ts`. It runs the real sync as a dry run, so `check`, `score`, `doctor` and `next` agree with `sync`.
+- Whether a file is out of date is asked in one place, `Project.previewSync()`. It runs the real sync as a dry run, so `check`, `score`, `doctor` and `next` agree with `sync`.
 - A link between a requirement, a test and a task is an id that a person wrote. Similar words are never a link.
 - The output says "marked done" and "names", never "works" or "proven".
 - Files are written in one place, `applyChanges()` in `src/workspace/files.ts`. It checks the path, saves a backup, then swaps the file in. All checks are in `prepareChanges()`, which a dry run uses too. A file that changed after it was read stops the run.

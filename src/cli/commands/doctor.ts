@@ -4,7 +4,7 @@ import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
 import type { HandoffState, Project } from "../../workspace/project.js";
 import type { Command } from "../command.js";
-import { OPTIONS, auditData, findingLines, gate, openProject, previewSync, sentence, verdict } from "../shared.js";
+import { OPTIONS, auditData, findingLines, gate, openProject, sentence, verdict } from "../shared.js";
 
 const LABELS = { partial: "unfinished", empty: "empty", missing: "missing" } as const;
 
@@ -19,7 +19,7 @@ export const doctor: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
-    const { outdated, unmanaged, moved, kept, notes, syncProblem } = await previewSync(project);
+    const { outdated, unmanaged, moved, kept, notes, syncProblem } = await project.previewSync();
     const handoff = await project.handoffState();
     const claudeHint = await project.claudeHint();
     const steps = [...(syncProblem ? [syncProblem] : []), ...nextSteps(audit, project, outdated.length > 0, moved, handoff)];

@@ -1,7 +1,8 @@
 import type { ProjectAudit } from "../../core/audit.js";
 import { plural } from "../../core/text.js";
+import type { SyncPreview } from "../../workspace/project.js";
 import { flag, type Command } from "../command.js";
-import { OPTIONS, auditData, driftLines, findingLines, gate, openProject, previewSync, verdict, type SyncPreview } from "../shared.js";
+import { OPTIONS, auditData, driftLines, findingLines, gate, openProject, verdict } from "../shared.js";
 
 export const check: Command = {
   name: "check",
@@ -19,7 +20,7 @@ export const check: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
-    const preview = await previewSync(project);
+    const preview = await project.previewSync();
     const strict = flag(input.values, "strict") ? strictReasons(audit, preview) : null;
     const rows = audit.documents.filter((doc) => doc.required).map((doc) => {
       const mark = !doc.file ? "✗" : doc.score === 100 ? "✓" : "!";

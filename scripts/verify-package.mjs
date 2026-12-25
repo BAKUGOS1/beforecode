@@ -54,6 +54,12 @@ try {
   writeFileSync(join(project, "use.js"), 'import { Project } from "beforecode";\nconsole.log((await Project.open({ cwd: "." })).audit().type);\n');
   const type = execFileSync(process.execPath, ["use.js"], { cwd: project, encoding: "utf8" }).trim();
   if (type !== "crm") throw new Error(`The library returned "${type}"`);
+
+  // The types must work in a strict project without any other package, such as @types/node.
+  writeFileSync(join(project, "use.ts"), 'import { Project, type NextStep, type ProjectAudit } from "beforecode";\nconst project = await Project.open({ cwd: "." });\nexport const audit: ProjectAudit = project.audit();\nexport const step: NextStep = await project.next();\n');
+  writeFileSync(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022", module: "NodeNext", strict: true, noEmit: true, skipLibCheck: false, types: [] }, files: ["use.ts"] }));
+  const check = spawnSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", project], { encoding: "utf8" });
+  if (check.status !== 0) throw new Error(`The published types do not compile:\n${check.stdout}${check.stderr}`);
   console.log(`Package verification passed: beforecode ${version}, ${files.length} files.`);
 } finally {
   rmSync(project, { recursive: true, force: true });

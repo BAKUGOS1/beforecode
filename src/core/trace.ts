@@ -68,10 +68,18 @@ const RANGE = /^\s*(?:to|through|until|-|–|—|\.{2,3})\s*$/i;
 /** The ids that the templates hand out. "JIRA-7" belongs to another tool, and "BP120" may be a blood pressure. */
 const OURS = /^(?:FR|TC|BP)-\d+$/i;
 
-/** The highest number of an FR id that any document names, also when its row is gone. */
-export function lastRequirement(files: Map<string, string>): number {
+/** The row that the template starts with. Nobody has given its id to a feature. */
+const EMPTY_ROW = /^\s*\|\s*FR-\d+\s*\|(?:\s*(?:(?:TBD|Must)\s*)?\|)*\s*$/i;
+
+/** The highest number of an FR id that any document names, also when its row is gone. Hints in comments and the handoff do not count. */
+export function lastRequirement(files: Iterable<readonly [string, string]>): number {
   let last = 0;
-  for (const content of files.values()) for (const [, number] of content.matchAll(/\bFR-(\d{1,6})\b/gi)) last = Math.max(last, Number(number));
+  for (const [name, content] of files) {
+    if (isHandoffFile(name)) continue;
+    for (const { text } of stripComments(scanLines(content))) {
+      for (const [, number] of EMPTY_ROW.test(text) ? [] : text.matchAll(/\bFR-(\d{1,6})\b/gi)) last = Math.max(last, Number(number));
+    }
+  }
   return last;
 }
 

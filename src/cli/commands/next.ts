@@ -4,7 +4,7 @@ import { plural, squash } from "../../core/text.js";
 import type { NextStep, PlanStep, TaskStep, VerifyStep } from "../../core/next.js";
 import type { TracedRequirement, TracedTest } from "../../core/trace.js";
 import { flag, type Command } from "../command.js";
-import { OPTIONS, driftLines, openProject, previewSync, verdict } from "../shared.js";
+import { OPTIONS, driftLines, openProject, verdict } from "../shared.js";
 
 /** One screen is enough to start. --json has all of them. */
 const MOST = 8;
@@ -22,8 +22,8 @@ export const next: Command = {
   async run(input) {
     const project = await openProject(input);
     const audit = project.audit();
-    const preview = await previewSync(project);
-    const step = project.next({ task: flag(input.values, "task"), outdated: preview.outdated, syncProblem: preview.syncProblem });
+    const preview = await project.previewSync();
+    const step = await project.next({ task: flag(input.values, "task"), preview });
     const text = stepLines(step);
     if (step.kind !== "plan") {
       const notes = [...(audit.ready ? [] : [verdict(project, audit)]), ...driftLines(preview)];

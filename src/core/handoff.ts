@@ -5,7 +5,7 @@ import { neutralize } from "./blocks.js";
 import { demoteHeadings, parseHeading, scanLines } from "./markdown.js";
 import type { Question } from "./questions.js";
 import { isSettledPriority, textKey, type Requirement } from "./requirements.js";
-import { squash } from "./text.js";
+import { fingerprint, normalizeNewlines, squash } from "./text.js";
 
 export interface HandoffInput {
   context: ProjectContext;
@@ -159,6 +159,14 @@ export function renderAgents(input: HandoffInput): string {
       "- When you finish, say what changed, how you checked it, and what is left."
     ].join("\n")
   ].join("\n\n");
+}
+
+/** AGENTS.md and ai-handoff.md of version 0.1 and 0.2, without the name, the type and the folder of the project. */
+const OLD_HANDOFFS = new Set(["ff1a554f", "2c3c2f38"]);
+
+/** True for a handoff file of an older version that nobody has edited. */
+export function isOldHandoff(text: string): boolean {
+  return OLD_HANDOFFS.has(fingerprint(normalizeNewlines(text).replace(/(?<=^## Project(?: type)?\n\n).*/gm, "").replace(/`[^`\n]*\/`/, "")));
 }
 
 /** docs/ai-handoff.md: how finished each document was when the handoff was written. */

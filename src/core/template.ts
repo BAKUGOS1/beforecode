@@ -223,7 +223,7 @@ function mergeTable(block: Block, features: string[], outOfScope: string[], last
 
   // The untouched first row makes room for a real feature. A row with any own text stays.
   const kept = lines.filter((_, index) => !fresh.length || !untouched.has(index));
-  const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), isCleared ? 0 : lastId);
+  const highest = kept.reduce((top, line) => Math.max(top, Number(/\bFR-(\d+)/i.exec(line)?.[1] ?? 0)), lastId);
   const added = fresh.map((feature, index) => ({ id: requirementId(highest + index + 1), feature }));
 
   const asConflict = ({ id, text, priority }: (typeof rows)[number]): RequirementConflict => ({ feature: text, id, priority });

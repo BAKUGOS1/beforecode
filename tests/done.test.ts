@@ -60,6 +60,14 @@ test("beforecode done marks a task, keeps a backup and names the next one", () =
     assert.deepEqual([data.done, data.next.kind], [["BP-002"], "verify"]);
   }));
 
+test("a note in the Status cell is shown before it is gone", () =>
+  Sandbox.use(async (box) => {
+    await planWith(box, "| BP-001 | Calendar | FR-001 | None | In progress, see branch api-setup (Ravi) |", "| BP-002 | Form | FR-001 | None | **In progress** |", "| BP-003 | List | FR-001 | None |  |");
+    const { replaced } = await box.json("done", "BP-001", "BP-002", "BP-003", "--dry-run");
+    assert.deepEqual(replaced, [{ id: "BP-001", status: "In progress, see branch api-setup (Ravi)" }]);
+    assert.match(await box.ok("done", "BP-001", "BP-002"), /\nThe status of BP-001 was: "In progress, see branch api-setup \(Ravi\)"\nUpdated /);
+  }));
+
 test("a wrong id changes nothing and says what to do", () =>
   Sandbox.use(async (box) => {
     await planWith(box, "| BP-001 | Calendar | FR-001 | None | TODO |", "| BP-002 | Form | FR-001 | BP-001 | Done |", "| BP-003 | TBD | TBD | TBD | TBD |");

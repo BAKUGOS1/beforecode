@@ -376,6 +376,21 @@ test("requirements are read from any layout of the table", () => {
   assert.deepEqual(readRequirements(table()), []);
 });
 
+test("a cleared table starts at FR-001 again only while nothing else names a requirement", () =>
+  Sandbox.use(async (box) => {
+    await start(box, "--features", "Login, Export");
+    const clear = async () => box.write(PRD, (await box.read(PRD)).replace(/\| FR-.*\n/g, ""));
+    await clear();
+    await box.edit(CONTEXT, "- Login\n", "");
+    await box.ok("sync");
+    assert.match(await box.read(PRD), /\| FR-001 \| Export \|/, "the ids in the hints of the templates are only examples");
+    await box.edit("docs/05-build-plan.md", "| BP-001 | TBD | TBD |", "| BP-001 | Build the export | FR-001 |");
+    await clear();
+    await box.edit(CONTEXT, "- Export\n", "- Reminders\n- Export\n");
+    await box.ok("sync");
+    assert.match(await box.read(PRD), /\| FR-002 \| Reminders \|.*\n\| FR-003 \| Export \|/, "BP-001 must not become a task for the reminders");
+  }));
+
 test("a new feature never takes the number of a deleted requirement that a task still names", () =>
   Sandbox.use(async (box) => {
     await start(box, "--features", "Login, Export");

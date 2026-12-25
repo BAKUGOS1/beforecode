@@ -45,7 +45,7 @@ test("nobody hears that all is done while a new feature has no requirement or no
       assert.deepEqual([step.kind, step.reason, step.ready], ["plan", "sync", true], args.join(" "));
     }
     const project = await Project.open({ cwd: box.cwd });
-    assert.deepEqual([project.next().kind, project.next({ task: true }).kind], ["plan", "plan"], "the library knows it without the command");
+    assert.deepEqual([(await project.next()).kind, (await project.next({ task: true })).kind], ["plan", "plan"], "the library knows it without the command");
     // A task that can start stays the answer for whoever asked for a task.
     await setTasks(box, "| BP-001 | Form | FR-001, FR-002 | None | TODO |");
     assert.deepEqual([(await box.json("next")).kind, (await box.json("next", "--task")).kind], ["plan", "task"]);

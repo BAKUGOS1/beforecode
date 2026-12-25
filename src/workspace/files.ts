@@ -125,6 +125,7 @@ async function assertRealPathInside(cwd: string, path: string): Promise<void> {
 
 const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
 
+/** @internal Buffer is a type of Node, and a project that imports the library may not have those types. */
 interface PreparedChange {
   change: FileChange;
   target: string;
@@ -146,6 +147,7 @@ function writeFailed(path: string, reason: string): BeforeCodeError {
 /**
  * Every check that needs no writing. A dry run uses it too, so it promises only what can be done.
  * A file that already holds the new text needs no write, for example when a second run was faster.
+ * @internal
  */
 export async function prepareChanges(cwd: string, changes: FileChange[]): Promise<PreparedChange[]> {
   // One file can have two names, when one is a link to the other. It is written once, and the last text counts.

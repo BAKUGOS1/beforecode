@@ -48,7 +48,7 @@ export const start: Command = {
     await project.start(emptyContext(), { ...write, dryRun: true });
 
     const given = await readContext(input, project.registry);
-    const answers = given ? null : await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? "" }), values);
+    const answers = given ? null : await prompt(io, project.registry, mergeContext(emptyContext(), { projectName: text(values, "name") ?? project.config.projectName ?? "", projectType: text(values, "type") ?? project.savedType ?? "" }), values);
     let result;
     try {
       // The questions take minutes, and files can change in that time, so they are read again.
@@ -60,7 +60,7 @@ export const start: Command = {
     }
 
     const reading = given?.idea ? { ...given.idea, missing: contextGaps(result.context) } : null;
-    const lines = [`Project: ${result.context.projectName}`, `Type: ${project.registry.type(result.context.projectType).label}${guessNote(result.detection, result.dryRun, project.path(CONTEXT_FILE))}`, "", ...readingReport(reading, text(values, "idea") === undefined), ...writeReport(result)];
+    const lines = [`Project: ${result.context.projectName}`, `Type: ${project.registry.type(result.context.projectType).label}${typeNote(result.detection, given !== null && !given.context.projectType, result.dryRun, project.path(CONTEXT_FILE))}`, "", ...readingReport(reading, text(values, "idea") === undefined), ...writeReport(result)];
     if (!result.dryRun) {
       lines.push(
         "",
@@ -75,9 +75,10 @@ export const start: Command = {
   }
 };
 
-function guessNote(detection: { matched: string[] } | null, dryRun: boolean, contextFile: string): string {
-  if (!detection) return "";
-  const reason = detection.matched.length ? `guessed from "${detection.matched.join('", "')}"` : "no type matched";
+/** Says where the type comes from when nobody has named it just now. */
+function typeNote(detection: { matched: string[] } | null, isMissing: boolean, dryRun: boolean, contextFile: string): string {
+  if (!detection && !isMissing) return "";
+  const reason = !detection ? "kept from the plan that is here" : detection.matched.length ? `guessed from "${detection.matched.join('", "')}"` : "no type matched";
   // Once the files exist, the type in the context file wins over --type.
   return ` (${reason}${dryRun ? ", use --type to change it" : `. To change it, edit Project Type in ${contextFile}, then run beforecode init`})`;
 }

@@ -15,15 +15,15 @@ import {
   type ProjectContext
 } from "../core/context.js";
 import { detectType, type Detection } from "../core/detect.js";
-import { markDone } from "../core/done.js";
-import { renderAgents, renderHandoff, type HandoffInput } from "../core/handoff.js";
+import { markDone, type MarkedDone } from "../core/done.js";
+import { isOldHandoff, renderAgents, renderHandoff, type HandoffInput } from "../core/handoff.js";
 import { parseOutline } from "../core/markdown.js";
 import { nextStep, type NextStep } from "../core/next.js";
 import type { Registry, TemplateSpec } from "../core/pack.js";
 import { QUESTIONS_FILE, addQuestions, collectAnswers, moveAnswers, renderQuestionsDocument, settleQuestions, type Answers, type TypeQuestion } from "../core/questions.js";
 import { SKILL_BLOCK, SKILL_FILES, renderSkill, skillFile } from "../core/skill.js";
 import { addSections, missingBlocks, renderTemplate, syncDocument, templateBlocks } from "../core/template.js";
-import { isHandoffFile, lastRequirement, type TracedTask } from "../core/trace.js";
+import { isHandoffFile, lastRequirement } from "../core/trace.js";
 import { isDecided } from "../core/placeholder.js";
 import { squash, words } from "../core/text.js";
 import { configChange, loadConfig, type Config } from "./config.js";
@@ -82,10 +82,15 @@ export interface HandoffOptions extends WriteOptions {
 export interface NextOptions {
   /** Choose a task, although the plan is not ready. */
   task?: boolean | undefined;
-  /** The paths that sync would change now. */
-  outdated?: string[] | undefined;
-  /** Why sync cannot run. */
-  syncProblem?: string | null | undefined;
+  /** The result of previewSync(), when the caller has it already. */
+  preview?: SyncPreview | undefined;
+}
+
+export interface SyncPreview extends Pick<SyncReport, "unmanaged" | "moved" | "kept" | "notes"> {
+  /** The files that sync would change. */
+  outdated: string[];
+  /** Why sync cannot run, otherwise null. */
+  syncProblem: string | null;
 }
 
 export interface AddedPart {
@@ -176,7 +181,7 @@ export class Project {
     return type?.name ?? this.registry.type(this.config.projectType ?? "small").name;
   }
 
-  /** The type this project is saved with, whatever --type says. */
+  /** The type this project is saved with, whatever --type says. A plan from 0.1 has it only in the settings. */
   get savedType(): string | null {
     const saved = this.files.get(CONTEXT_FILE);
     const type = saved === undefined ? undefined : this.registry.findType(parseContextDocument(saved).projectType);
@@ -210,15 +215,32 @@ export class Project {
     return auditProject({ registry: this.registry, type, files, questionsFile: QUESTIONS_FILE, context: files.has(CONTEXT_FILE) ? context : null, extraGaps: this.unknownType ? ["Project Type"] : [], below: this.below, path: (name) => this.path(name) });
   }
 
-  /** The one next thing to do. */
-  next(options: NextOptions = {}): NextStep {
-    return this.nextIn(this.files, options);
+  /** What sync would do now. Everything that asks whether a file is out of date asks here. */
+  async previewSync(): Promise<SyncPreview> {
+    const nothing: SyncPreview = { outdated: [], unmanaged: [], moved: [], kept: [], notes: [], syncProblem: null };
+    if (!this.hasContext || this.unknownType) return nothing;
+    try {
+      const { changes, report } = await this.sync({ dryRun: true });
+      const { unmanaged, moved, kept, notes } = report;
+      return { outdated: changes.map((change) => change.path), unmanaged, moved, kept, notes, syncProblem: null };
+    } catch (error) {
+      // A preview changes nothing, so what would stop sync is one more thing to fix.
+      if (!(error instanceof BeforeCodeError)) throw error;
+      return { ...nothing, syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
+    }
   }
 
-  private nextIn(files: Map<string, string>, options: NextOptions): NextStep {
+  /** The one next thing to do. */
+  async next({ task, preview }: NextOptions = {}): Promise<NextStep> {
+    return this.nextIn(this.files, task, preview ?? (await this.previewSync()));
+  }
+
+  private nextIn(files: Map<string, string>, task: boolean | undefined, { outdated, syncProblem }: SyncPreview): NextStep {
     const [context, type] = [this.context(), this.type];
     return nextStep({
-      ...options,
+      task,
+      outdated,
+      syncProblem,
       audit: this.auditFiles(type, files, context),
       files,
       commands: context.commands,
@@ -230,12 +252,12 @@ export class Project {
   }
 
   /** Writes Done into the status of these tasks. It means that someone marked them done, and not that they work. */
-  async done(ids: string[], { dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & { tasks: TracedTask[]; next: NextStep }> {
-    const { tasks, files } = markDone(this.audit().trace, this.files, ids, (name) => this.path(name));
+  async done(ids: string[], { dryRun }: Pick<WriteOptions, "dryRun"> = {}): Promise<WriteResult & Pick<MarkedDone, "tasks" | "replaced"> & { next: NextStep }> {
+    const { tasks, replaced, files } = markDone(this.audit().trace, this.files, ids, (name) => this.path(name));
     const plan = new Plan(this);
     for (const [name, content] of files) plan.update(name, content);
-    const next = this.nextIn(plan.files, { task: true });
-    return { ...(await plan.save(null, dryRun)), tasks, next };
+    const next = this.nextIn(plan.files, true, await this.previewSync());
+    return { ...(await plan.save(null, dryRun)), tasks, replaced, next };
   }
 
   /** Captures the context first, then writes every document the project type needs. */
@@ -250,7 +272,8 @@ export class Project {
     if (!force) await this.assertSameDocs();
     const context = mergeContext(emptyContext(), input);
     context.projectName ||= this.requestedName ?? this.config.projectName ?? DEFAULT_NAME;
-    const chosen = this.requestedType ?? context.projectType;
+    // A guess never replaces a type that somebody has chosen before.
+    const chosen = this.requestedType ?? (context.projectType || this.savedType);
     const detection = chosen ? null : detectType([context.idea, context.problem, ...context.goals, ...context.features, ...context.commands, ...answers.values()].join("\n"), this.registry);
     const type = this.registry.type(chosen || detection!.type);
     context.projectType = type.name;
@@ -331,7 +354,7 @@ export class Project {
     for (const text of answers.notes) report.notes.push({ file: this.path(QUESTIONS_FILE), text });
 
     const written = plan.answers;
-    const lastId = lastRequirement(this.files);
+    const lastId = lastRequirement([...this.files, ...this.below]);
     for (const [name, content] of this.files) {
       if (name === CONTEXT_FILE || name === HANDOFF_FILE) continue;
       if (name === QUESTIONS_FILE) {
@@ -386,7 +409,7 @@ export class Project {
       const block = renderBlock(name, target.body);
       const existing = target.current === null ? undefined : findBlocks(target.current).find((item) => item.name === name);
       if (target.current === null) plan.change(target.path, fresh, "create");
-      else if (force) plan.change(target.path, fresh, "replace");
+      else if (force || isOldHandoff(target.current)) plan.change(target.path, fresh, "replace");
       else if (existing && blockState(existing, target.body) !== "edited") {
         if (blockState(existing, target.body) === "stale") plan.change(target.path, replaceBlocks(target.current, new Map([[existing, block]])), "update");
       } else if (!existing && merge) plan.change(target.path, appendText(target.current, block), "update");
@@ -401,7 +424,7 @@ export class Project {
   /** "plan" when the file holds the project plan, "other" when it holds only other text. */
   async handoffState(): Promise<{ agents: HandoffState; handoff: HandoffState }> {
     const [agents, handoff] = (await this.handoffTargets(this.namedContext(), this.audit())).map(({ current }): HandoffState => {
-      if (current === null) return "none";
+      if (current === null || isOldHandoff(current)) return "none";
       return findBlocks(current).some((block) => block.name === "handoff") ? "plan" : "other";
     });
     return { agents: agents!, handoff: handoff! };

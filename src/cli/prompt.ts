@@ -28,7 +28,7 @@ export async function askForContext(io: Io, registry: Registry, defaults: Projec
   const askType = async () => {
     io.stdout.write(`Project types: ${[...registry.types.keys()].join(", ")}\n`);
     for (;;) {
-      const answer = await ask("Project type (Enter to guess it from the idea)", defaults.projectType, "BeforeCode will guess it from the idea");
+      const answer = await ask(`Project type${defaults.projectType ? "" : " (Enter to guess it from the idea)"}`, defaults.projectType, "BeforeCode will guess it from the idea");
       const type = answer && registry.findType(answer)?.name;
       if (type !== undefined) return type;
       io.stdout.write(`"${answer}" is not in the list. Choose one of the names above, or press Enter.\n`);

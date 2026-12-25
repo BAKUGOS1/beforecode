@@ -332,12 +332,13 @@ test("when only answers are missing, doctor does not ask to fill in the sections
     assert.doesNotMatch(doctor, /Fill in the other sections/);
   }));
 
-test("a project type that nobody knows yet is guessed, and the interview says so", () =>
-  Sandbox.use(async (box) => {
-    for (const answer of ["dont know", "TBD, ask Ravi"]) {
-      const { out, code, err } = await box.answer(["Demo", "Bills", "", "", "", answer, "", "", "", "", ""], "start", "--force");
+test("a project type that nobody knows yet is guessed, and the interview says so", async () => {
+  for (const answer of ["dont know", "TBD, ask Ravi"]) {
+    await Sandbox.use(async (box) => {
+      const { out, code, err } = await box.answer(["Demo", "Bills", "", "", "", answer, "", "", "", "", ""], "start");
       assert.equal(code, 0, err);
       assert.match(out, /Project type [^\n]*: Understood as "not decided yet", so BeforeCode will guess it from the idea\.\n/);
       assert.doesNotMatch(out, /stays open|not in the list|Saved as a note/);
-    }
-  }));
+    });
+  }
+});

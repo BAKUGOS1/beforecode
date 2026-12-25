@@ -1,6 +1,7 @@
 import { BeforeCodeError } from "../errors.js";
 import { isDividerRow, scanLines, splitRow, stripComments } from "./markdown.js";
 import { isMarkedDone } from "./next.js";
+import { isUnknown, plainLine } from "./placeholder.js";
 import { some } from "./problems.js";
 import { closest, joinRaw, splitRaw } from "./text.js";
 import { idKey, readTables, tableColumns, tasksWithId, type Trace, type TracedTask } from "./trace.js";
@@ -8,8 +9,13 @@ import { idKey, readTables, tableColumns, tasksWithId, type Trace, type TracedTa
 const STATUS = "Done";
 const COMMENT = /<!--.*?-->/g;
 
+/** A status without a note of a person. */
+const PLAIN_STATUS = /^(?:to ?do|open|new|planned|ready|backlog|not started|started|doing|in progress|wip|in review|review|testing|blocked|on hold|paused|waiting|pending|later)[.\s]*$/i;
+
 export interface MarkedDone {
   tasks: TracedTask[];
+  /** The words that stood in the status before, when they say more than a plain status. */
+  replaced: { id: string; status: string }[];
   /** The documents that change: name to content. */
   files: Map<string, string>;
 }
@@ -19,7 +25,8 @@ export function markDone(trace: Trace, files: ReadonlyMap<string, string>, ids: 
   const tasks = [...new Set(ids.map(idKey))].map((key) => findTask(trace, files, key, ids.find((id) => idKey(id) === key)!, path));
   const changed = new Map<string, string>();
   for (const { file, line } of tasks) changed.set(file, writeStatus(changed.get(file) ?? files.get(file)!, line, path(file)));
-  return { tasks, files: changed };
+  const replaced = tasks.flatMap(({ id, status }) => (isUnknown(status) || PLAIN_STATUS.test(plainLine(status)) ? [] : [{ id, status }]));
+  return { tasks, replaced, files: changed };
 }
 
 function findTask({ tasks, requirements }: Trace, files: ReadonlyMap<string, string>, key: string, typed: string, path: (name: string) => string): TracedTask {

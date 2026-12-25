@@ -4,7 +4,7 @@
  */
 export { BeforeCodeError } from "./errors.js";
 export { VERSION } from "./workspace/package-info.js";
-export { Project, type AddOptions, type AddedPart, type HandoffOptions, type HandoffState, type NextOptions, type ProjectOptions, type StartOptions, type SyncReport, type WriteOptions, type WriteResult } from "./workspace/project.js";
+export { Project, type AddOptions, type AddedPart, type HandoffOptions, type HandoffState, type NextOptions, type ProjectOptions, type StartOptions, type SyncPreview, type SyncReport, type WriteOptions, type WriteResult } from "./workspace/project.js";
 export { createPack, loadPack, loadRegistry } from "./workspace/packs.js";
 export type { Config } from "./workspace/config.js";
 export type { FileChange } from "./workspace/files.js";
