@@ -1,4 +1,5 @@
 import {
+  RULE,
   closeFence,
   demoteHeadings,
   headingKey,
@@ -12,10 +13,10 @@ import {
   type Line,
   type Section
 } from "./markdown.js";
-import { neutralize } from "./blocks.js";
+import { appendText, neutralize } from "./blocks.js";
 import { FIELDS, findField, meansFirstVersion, namesPart, postponed, type Field, type ListField, type TextField } from "./headings.js";
 import { isDecided, isUnknown, startsUndecided } from "./placeholder.js";
-import { squash } from "./text.js";
+import { detectEol, joinRaw, splitRaw, squash } from "./text.js";
 
 export const UNKNOWN = "TBD";
 export const DEFAULT_NAME = "Untitled Project";
@@ -72,6 +73,11 @@ export function contextGaps(context: ProjectContext): string[] {
   return FIELDS.filter((field) => needed.includes(field.key) && !isSettled(context[field.key])).map((field) => field.title);
 }
 
+/** The heading of a field in the context file. */
+export function contextTitle(key: TextField | ListField): string {
+  return FIELDS.find((field) => field.key === key)!.title;
+}
+
 export function isSettled(value: string | string[]): boolean {
   return Array.isArray(value) ? value.some(isDecided) : isDecided(value);
 }
@@ -103,8 +109,10 @@ export function parseList(value: string): string[] {
   return cleanList(value.split("\n").flatMap(splitCommas));
 }
 
-const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
-const DIVIDER = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+export const BULLET = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+
+/** Text with a full stop is prose, so its commas do not separate items. */
+export const SENTENCE = /[.!?।](?:\s|$)/;
 
 /**
  * Reads the list a person wrote below a heading: bullets, a table, sub-headings, or plain text.
@@ -123,7 +131,7 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
       const bullet = BULLET.exec(line.replaceAll("\t", "    "));
       const last = items.at(-1);
       // A heading or a line of dashes ends the list item above it, also without a blank line.
-      const isBreak = parseHeading({ text: line, code: false }) !== null || DIVIDER.test(line);
+      const isBreak = parseHeading({ text: line, code: false }) !== null || RULE.test(line);
       if (isBreak) rest.push(line);
       else if (bullet && last && bullet[1]!.length > base + 1) last.children.push(bullet[2]!);
       else if (bullet) {
@@ -162,8 +170,8 @@ export function parseListSection(lines: Line[], kind: ListField): { items: strin
     return result(headings.map((heading) => heading.title));
   }
 
-  const paragraphs = text.filter((line) => !DIVIDER.test(line.text)).map((line) => line.text).join("\n").split(/\n\s*\n/);
-  return result(paragraphs.flatMap((paragraph) => (/[.!?](?:\s|$)/.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
+  const paragraphs = text.filter((line) => !RULE.test(line.text)).map((line) => line.text).join("\n").split(/\n\s*\n/);
+  return result(paragraphs.flatMap((paragraph) => (SENTENCE.test(paragraph.trim()) ? [paragraph] : paragraph.split("\n").flatMap(splitCommas))));
 }
 
 const COLUMN_NAMES: Record<ListField, RegExp> = {
@@ -277,7 +285,7 @@ function assign(context: ProjectContext, field: Field, lines: Line[], read: (tex
 
 /** False when nothing but sub-headings and lines of dashes is left of a list. */
 function hasOwnText(text: string): boolean {
-  return scanLines(text).some((line) => line.text.trim() && !parseHeading(line) && !DIVIDER.test(line.text));
+  return scanLines(text).some((line) => line.text.trim() && !parseHeading(line) && !RULE.test(line.text));
 }
 
 function report(section: string, left: Leftover[]): NotUsed[] {
@@ -333,7 +341,7 @@ function frontMatterLength(lines: Line[]): number {
 
 /** Front matter, HTML, badges, quotes and lines of dashes above the title do not count as text. */
 function hasIntro(lines: Line[]): boolean {
-  return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:[<>]|!\[|\[!\[)/.test(line.text) && !DIVIDER.test(line.text));
+  return lines.slice(frontMatterLength(lines)).some((line) => line.text.trim() && !/^\s*(?:[<>]|!\[|\[!\[)/.test(line.text) && !RULE.test(line.text));
 }
 
 /** "## Name" with several names below it is a list of ideas, not the name. */
@@ -377,13 +385,13 @@ function labelEnd(lines: Line[], start: number, label: Label): number | null {
     hasList ||= isItem;
   }
   // Several lines of prose below "Users:" are a story, not a list of users.
-  const isStory = field?.list && !label.value && !hasList && end - start > 1 && lines.slice(start, end).some((line) => /[.!?।](?:\s|$)/.test(line.text));
+  const isStory = field?.list && !label.value && !hasList && end - start > 1 && lines.slice(start, end).some((line) => SENTENCE.test(line.text));
   return isStory ? null : end;
 }
 
 /** A heading, a line of dashes or the next "Label: value" ends the text of a label. */
 function endsLabel(line: Line, isList: boolean): boolean {
-  if (parseHeading(line) || (!line.code && DIVIDER.test(line.text))) return true;
+  if (parseHeading(line) || (!line.code && RULE.test(line.text))) return true;
   const label = readLabel(line);
   if (!label) return false;
   // "- Users: add and remove them" can be an item in a list of features.
@@ -415,6 +423,40 @@ function readLabels(lines: Line[]): { sections: Section[]; rest: Line[] } {
     while (!rest.at(-1)?.text.trim() && index < lines.length && !lines[index]!.text.trim()) index += 1;
   }
   return { sections, rest };
+}
+
+/**
+ * Writes a value into an undecided section of the context file. A bare TBD is replaced.
+ * Anything else the person noted there stays below the value. Returns null when the value would not be read back.
+ */
+export function setContextField(markdown: string, key: TextField | ListField, value: string | string[]): string | null {
+  const field = FIELDS.find((item) => item.key === key)!;
+  const { title, preamble, sections } = parseOutline(markdown);
+  const section = [...chooseSections(sections)].find(([, item]) => item === field)?.[0];
+  const eol = detectEol(markdown);
+  const text = (Array.isArray(value) ? formatList(value) : formatText(value)).replaceAll("\n", eol);
+  let content: string;
+  if (section) {
+    const above = sections.slice(0, sections.indexOf(section)).reduce((count, item) => count + 1 + item.lines.length, preamble.length + (title === null ? 0 : 1));
+    const lines = splitRaw(markdown);
+    const start = above + 1;
+    const own = stripComments(section.lines);
+    const isBare = own.every((line) => isUnknown(BULLET.exec(line.text)?.[2] ?? line.text));
+    // A line that also holds a comment is not only a TBD, so it stays.
+    const bare = isBare ? own.flatMap((line, index) => (line.text.trim() && line.text === section.lines[index]!.text ? [start + index] : [])) : [];
+    if (bare.length) {
+      bare.forEach((index, position) => (lines[index] = position ? { text: "", end: "" } : { text, end: lines[index]!.end }));
+    } else {
+      const heading = lines[above]!;
+      const gap = lines[start]?.text.trim() ? eol : "";
+      lines[above] = { text: heading.text, end: `${heading.end || eol}${eol}${text}${eol}${gap}` };
+    }
+    content = joinRaw(lines);
+  } else content = appendText(markdown, `## ${field.title}${eol}${eol}${text}`);
+
+  const saved = parseContextDocument(content)[key];
+  const isRead = Array.isArray(value) ? value.every((item) => saved.includes(squash(item))) : squash(String(saved)).startsWith(squash(restore(text)));
+  return isRead && isSettled(saved) ? content : null;
 }
 
 /**
@@ -498,7 +540,8 @@ export function formatList(items: string[]): string {
   return items.length ? items.map((item) => `- ${neutralize(squash(item))}`).join("\n") : `- ${UNKNOWN}`;
 }
 
-function restore(text: string): string {
+/** Turns the output of neutralize() back into what the person wrote. */
+export function restore(text: string): string {
   return text.replaceAll("&lt;!--", "<!--").replaceAll("--&gt;", "-->");
 }
 

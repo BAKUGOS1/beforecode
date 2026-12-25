@@ -1,6 +1,6 @@
 import { BeforeCodeError } from "../../errors.js";
 import type { ProjectAudit } from "../../core/audit.js";
-import { CONTEXT_FILE } from "../../core/context.js";
+import { CONTEXT_FILE, DEFAULT_NAME } from "../../core/context.js";
 import { QUESTIONS_FILE } from "../../core/questions.js";
 import { plural } from "../../core/text.js";
 import type { HandoffState, Project, SyncReport } from "../../workspace/project.js";
@@ -20,9 +20,9 @@ export const doctor: Command = {
     const project = await openProject(input);
     const audit = project.audit();
     const { exitCode, lines } = gate(input.values, audit.score);
-    const { outdated, unmanaged, syncProblem } = await previewSync(project);
+    const { outdated, unmanaged, moved, syncProblem } = await previewSync(project);
     const handoff = await project.handoffState();
-    const steps = [...(syncProblem ? [syncProblem] : []), ...nextSteps(audit, project, outdated.length > 0, handoff)];
+    const steps = [...(syncProblem ? [syncProblem] : []), ...nextSteps(audit, project, outdated.length > 0, moved, handoff)];
 
     const text = [`${audit.label}: ${audit.score}% ready`, verdict(project, audit)];
     const weak = audit.documents.filter((doc) => doc.file && doc.score < 100);
@@ -43,29 +43,36 @@ export const doctor: Command = {
   }
 };
 
-async function previewSync(project: Project): Promise<{ outdated: string[]; unmanaged: SyncReport["unmanaged"]; syncProblem: string | null }> {
-  if (!project.hasContext || project.unknownType) return { outdated: [], unmanaged: [], syncProblem: null };
+interface SyncPreview extends Pick<SyncReport, "unmanaged" | "moved"> {
+  outdated: string[];
+  syncProblem: string | null;
+}
+
+async function previewSync(project: Project): Promise<SyncPreview> {
+  const nothing: SyncPreview = { outdated: [], unmanaged: [], moved: [], syncProblem: null };
+  if (!project.hasContext || project.unknownType) return nothing;
   try {
     const { changes, report } = await project.sync({ dryRun: true });
-    return { outdated: changes.map((change) => change.path), unmanaged: report.unmanaged, syncProblem: null };
+    return { outdated: changes.map((change) => change.path), unmanaged: report.unmanaged, moved: report.moved, syncProblem: null };
   } catch (error) {
     // Doctor changes nothing, so what would stop sync is one more thing to fix.
     if (!(error instanceof BeforeCodeError)) throw error;
-    return { outdated: [], unmanaged: [], syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
+    return { ...nothing, syncProblem: `Sync cannot run: ${error.message}${error.hint ? ` ${error.hint}` : ""}` };
   }
 }
 
-function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, handoff: { agents: HandoffState; handoff: HandoffState }): string[] {
+function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, moved: string[], handoff: { agents: HandoffState; handoff: HandoffState }): string[] {
   const steps: string[] = [];
   const context = project.path(CONTEXT_FILE);
   if (!project.hasConfig && !project.files.size) return ["Run beforecode start to capture the project context."];
 
   if (project.unknownType) steps.push(`Fix the Project Type in ${context}. "${project.unknownType}" is not known. Run beforecode list types to see the names.`);
-  const gaps = audit.contextGaps.filter((gap) => gap !== "Project Type");
+  if (moved.length) steps.push(`Run beforecode sync to move your answers into ${context}: ${moved.join(", ")}.`);
+  const gaps = audit.contextGaps.filter((gap) => gap !== "Project Type" && !moved.includes(gap));
   const open = audit.documents.filter((doc) => doc.required && doc.file).flatMap((doc) => doc.sections.filter((section) => section.status !== "done"));
   const fromContext = [...new Set(open.filter((section) => section.fromContext && project.hasContext).map((section) => section.title))];
   if (gaps.length) steps.push(`Fill in ${gaps.join(", ")} in ${context}, then run beforecode sync.`);
-  else if (outdated) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
+  else if (outdated && !moved.length) steps.push("Run beforecode sync to bring the files listed as out of date up to date.");
 
   if (!gaps.length && !outdated && fromContext.length) {
     steps.push(`Replace what is still TBD in ${context}, or write N/A there, then run beforecode sync. It fills: ${fromContext.join(", ")}.`);
@@ -84,6 +91,7 @@ function nextSteps(audit: ProjectAudit, project: Project, outdated: boolean, han
     steps.push("Fill in the other sections listed above. Write N/A where one does not apply.");
   }
 
+  if (project.hasContext && project.context().projectName === DEFAULT_NAME) steps.push(`Give the project a name in ${context}, then run beforecode sync. This is optional.`);
   const others = [...(handoff.agents === "other" ? ["AGENTS.md"] : []), ...(handoff.handoff === "other" ? [project.path("ai-handoff.md")] : [])];
   if (others.length) steps.push(`Run beforecode handoff --merge to add the plan to your own ${others.join(" and ")}.`);
   else if (handoff.agents === "none" || handoff.handoff !== "plan") steps.push("Run beforecode handoff before an AI agent starts coding.");

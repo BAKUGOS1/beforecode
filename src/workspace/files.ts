@@ -123,6 +123,8 @@ async function assertRealPathInside(cwd: string, path: string): Promise<void> {
   }
 }
 
+const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
+
 interface PreparedChange {
   change: FileChange;
   target: string;
@@ -153,7 +155,7 @@ export async function prepareChanges(cwd: string, changes: FileChange[]): Promis
     await assertRealPathInside(cwd, change.path);
     const path = join(cwd, change.path);
     const target = await realpath(path).catch(() => path);
-    const content = Buffer.from(change.content);
+    let content = Buffer.from(change.content);
     let original: Buffer | null = null;
     if (change.action === "create") {
       const exists = await lstat(path).catch(() => null);
@@ -163,6 +165,8 @@ export async function prepareChanges(cwd: string, changes: FileChange[]): Promis
       original = await readFile(target).catch((error: unknown) => {
         throw errorCode(error) === "ENOENT" ? fileChanged(change.path) : error;
       });
+      // Reading drops the byte order mark, so an update puts it back.
+      if (change.action === "update" && original.subarray(0, 3).equals(BYTE_ORDER_MARK)) content = Buffer.concat([BYTE_ORDER_MARK, content]);
       if (change.expected !== undefined && !original.equals(content) && decodeText(original) !== change.expected) throw fileChanged(change.path);
       if (change.action === "update" && !isUtf8(original)) throw notUtf8(change.path);
       // Only Windows refuses to replace a read-only file.

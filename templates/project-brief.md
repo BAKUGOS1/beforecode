@@ -1,4 +1,4 @@
-# {{projectName}} Project Brief
+# Project Brief
 
 ## One-line Summary
 
