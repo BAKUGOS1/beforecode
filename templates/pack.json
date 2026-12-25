@@ -99,7 +99,7 @@
       "file": "trd.md",
       "title": "Technical Requirements",
       "category": "engineering",
-      "aliases": ["technical-requirements.md"],
+      "aliases": ["technical-requirements.md", "architecture.md", "technical-design.md"],
       "required": [
         ["Architecture Overview", "Architecture Recommendation", "Architecture"],
         ["Tech Stack", "Modules", "System Components"],
@@ -280,6 +280,18 @@
     }
   },
   "boilerplate": [
+    "Describe the project in one sentence.",
+    "What problem is being solved and why now?",
+    "- Primary user:",
+    "- Secondary user:",
+    "- Goal 1",
+    "- Goal 2",
+    "What is included in the first useful version?",
+    "What is intentionally not included?",
+    "How will the project be judged successful?",
+    "Describe the product and release.",
+    "Describe the technical approach and boundaries.",
+    "- Component 1",
     "- TBD — confirm goals from the source context.",
     "TBD — define the measurable outcome that proves v1 worked.",
     "What decisions should this research support?",
@@ -330,6 +342,7 @@
       "| Database | TBD | Confirm before implementation |"
     ],
     ["Client → service boundary → persistence layer"],
+    ["Client → API → Service → Database"],
     ["- Auth: TBD", "- Authorization: TBD", "- Logging: TBD", "- Error handling: TBD"],
     ["| users | User accounts |"],
     ["### users", "| id | uuid | yes | Primary key |", "| created_at | timestamptz | yes | Audit field |"],
